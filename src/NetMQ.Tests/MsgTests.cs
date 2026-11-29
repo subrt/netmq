@@ -295,5 +295,32 @@ namespace NetMQ.Tests
             
             Assert.Equal(2 + 3 + 4, sum);
         }
+
+        [Fact]
+        public void SliceOfMsgWithOffset()
+        {
+            byte[] buffer = new byte[6] {1,2,3,4,5,6};
+            Msg msg = new Msg();
+            msg.InitGC(buffer, 2, 4);
+
+            Assert.Equal(new byte[] {5, 6}, msg.Slice(2).ToArray());
+            Assert.Equal(new byte[] {4, 5}, msg.Slice(1, 2).ToArray());
+            Assert.Equal(new byte[] {3, 4, 5, 6}, msg.Slice(0, 4).ToArray());
+            Assert.Equal(0, msg.Slice(4).Length);
+        }
+
+        [Fact]
+        public void SliceOfMsgWithOffsetBeyondSize()
+        {
+            byte[] buffer = new byte[6] {1,2,3,4,5,6};
+            Msg msg = new Msg();
+            msg.InitGC(buffer, 2, 2);
+
+            // The buffer has room for each of these, so only the message's bounds can reject them.
+            Assert.Equal("offset", Assert.Throws<ArgumentOutOfRangeException>(() => msg.Slice(-1).ToArray()).ParamName);
+            Assert.Equal("offset", Assert.Throws<ArgumentOutOfRangeException>(() => msg.Slice(-1, 1).ToArray()).ParamName);
+            Assert.Equal("count", Assert.Throws<ArgumentOutOfRangeException>(() => msg.Slice(1, 2).ToArray()).ParamName);
+            Assert.Equal("count", Assert.Throws<ArgumentOutOfRangeException>(() => msg.Slice(0, -1).ToArray()).ParamName);
+        }
     }
 }

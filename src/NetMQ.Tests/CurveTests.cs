@@ -44,6 +44,38 @@ namespace NetMQ.Tests
             
             
         }
+
+        [Fact]
+        public void SliceOfReceivedMsg()
+        {
+            // A received CURVE message is decrypted into a new Msg whose leading byte is then trimmed, so the Msg
+            // does not start at the start of its buffer.
+            var serverPair = new NetMQCertificate();
+            using var server = new DealerSocket();
+            server.Options.CurveServer = true;
+            server.Options.CurveCertificate = serverPair;
+            int port = server.BindRandomPort("tcp://127.0.0.1");
+
+            using var client = new DealerSocket();
+            client.Options.CurveServerKey = serverPair.PublicKey;
+            client.Options.CurveCertificate = new NetMQCertificate();
+            client.Connect($"tcp://127.0.0.1:{port}");
+
+            client.SendFrame("Hello");
+
+            var msg = new Msg();
+            msg.InitEmpty();
+            Assert.True(server.TryReceive(ref msg, TimeSpan.FromSeconds(5)));
+            try
+            {
+                Assert.Equal("Hello", Encoding.ASCII.GetString(msg.Slice(0, msg.Size).ToArray()));
+                Assert.Equal("llo", Encoding.ASCII.GetString(msg.Slice(2).ToArray()));
+            }
+            finally
+            {
+                msg.Close();
+            }
+        }
         
         [Fact]
         public void CurveServerRefusesZmtp2Peer()

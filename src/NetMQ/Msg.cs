@@ -284,7 +284,7 @@ namespace NetMQ
             if (m_data == null && offset > 0)
                 throw new ArgumentOutOfRangeException(nameof(offset));
             
-            if (m_offset + offset > Size)
+            if ((uint)offset > (uint)Size)
                 throw new ArgumentOutOfRangeException(nameof(offset));
             
             return new Span<byte>(m_data, m_offset + offset, Size - offset);  
@@ -300,11 +300,11 @@ namespace NetMQ
             if (m_data == null && offset > 0)
                 throw new ArgumentOutOfRangeException(nameof(offset));
             
-            if (m_offset + offset > Size)
+            if ((uint)offset > (uint)Size)
                 throw new ArgumentOutOfRangeException(nameof(offset));
             
-            if (m_offset + offset + count > Size)
-                throw new ArgumentOutOfRangeException(nameof(offset));
+            if ((uint)count > (uint)(Size - offset))
+                throw new ArgumentOutOfRangeException(nameof(count));
 
             return new Span<byte>(m_data, m_offset + offset, count);
         }
