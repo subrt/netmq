@@ -70,6 +70,54 @@ namespace NetMQ.Tests
         }
 
         [Fact]
+        public void TryReceiveWithSubMillisecondTimeoutTimesOut()
+        {
+            using (var pair1 = new PairSocket())
+            using (var pair2 = new PairSocket())
+            {
+                pair1.Bind("inproc://sub-millisecond-receive");
+                pair2.Connect("inproc://sub-millisecond-receive");
+
+                var receive = Task.Run(() => pair1.TryReceiveFrameString(TimeSpan.FromTicks(5000), out _));
+                bool completed = receive.Wait(TimeSpan.FromSeconds(5));
+
+                // Release a receive that did not time out, so the test can end.
+                if (!completed)
+                    pair2.SendFrame("release");
+
+                Assert.True(completed, "a 0.5 ms receive timeout must time out");
+                Assert.False(receive.Result);
+            }
+        }
+
+        [Fact]
+        public void TrySendWithSubMillisecondTimeoutTimesOut()
+        {
+            using (var push = new PushSocket())
+            {
+                push.Options.Linger = TimeSpan.Zero;
+                int port = push.BindRandomPort("tcp://127.0.0.1");
+
+                // A push socket with no peer cannot send.
+                var send = Task.Run(() => push.TrySendFrame(TimeSpan.FromTicks(5000), "1"));
+                bool completed = send.Wait(TimeSpan.FromSeconds(5));
+
+                // Release a send that did not time out, so the test can end.
+                using (var pull = new PullSocket())
+                {
+                    if (!completed)
+                    {
+                        pull.Connect("tcp://127.0.0.1:" + port);
+                        pull.ReceiveFrameString();
+                    }
+
+                    Assert.True(completed, "a 0.5 ms send timeout must time out");
+                    Assert.False(send.Result);
+                }
+            }
+        }
+
+        [Fact]
         public void LargeMessage()
         {
             using (var pub = new PublisherSocket())
