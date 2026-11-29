@@ -1056,7 +1056,7 @@ namespace NetMQ.Core
 
                 // Compute the time when the timeout should occur.
                 // If the timeout is infinite, don't care.
-                int timeoutMillis = (int)timeout.TotalMilliseconds;
+                int timeoutMillis = ToTimeoutMillis(timeout);
                 long end = timeoutMillis < 0 ? 0 : (Clock.NowMs() + timeoutMillis);
 
                 // Oops, we couldn't send the message. Wait for the next
@@ -1086,6 +1086,24 @@ namespace NetMQ.Core
             {
                 Unlock();
             }
+        }
+
+        /// <summary>
+        /// Convert a non-zero timeout to the milliseconds the blocking loops of <see cref="TrySend"/> and
+        /// <see cref="TryRecv"/> wait for, where zero means no deadline: a positive timeout under a millisecond
+        /// becomes 1, one beyond <see cref="int.MaxValue"/> milliseconds becomes <see cref="int.MaxValue"/>,
+        /// and a negative one -1 (infinite).
+        /// </summary>
+        private static int ToTimeoutMillis(TimeSpan timeout)
+        {
+            if (timeout < TimeSpan.Zero)
+                return -1;
+
+            double timeoutMillis = timeout.TotalMilliseconds;
+            if (timeoutMillis >= int.MaxValue)
+                return int.MaxValue;
+
+            return timeoutMillis < 1 ? 1 : (int)timeoutMillis;
         }
 
         /// <summary>
@@ -1161,7 +1179,7 @@ namespace NetMQ.Core
 
                 // Compute the time when the timeout should occur.
                 // If the timeout is infinite (negative), don't care.
-                int timeoutMillis = (int)timeout.TotalMilliseconds;
+                int timeoutMillis = ToTimeoutMillis(timeout);
                 long end = timeoutMillis < 0 ? 0L : Clock.NowMs() + timeoutMillis;
 
                 // In blocking scenario, commands are processed over and over again until
