@@ -144,6 +144,38 @@ namespace NetMQ.Tests
         }
 
         [Fact]
+        public void ReceiveReadyHandlerAddedFromAnotherThreadWhilePolling()
+        {
+            using (var pull = new PullSocket())
+            using (var push = new PushSocket())
+            using (var poller = new NetMQPoller { pull })
+            {
+                int port = pull.BindRandomPort("tcp://127.0.0.1");
+                push.Connect("tcp://127.0.0.1:" + port);
+
+                poller.RunAsync();
+
+                // The socket has no handler yet, so the poller waits without it: let it build its poll set (the task
+                // runs only after that) and go back to waiting.
+                using var started = new ManualResetEvent(false);
+                new Task(() => started.Set()).Start(poller);
+                Assert.True(started.WaitOne(5000));
+                Thread.Sleep(100);
+
+                using var signal = new ManualResetEvent(false);
+                pull.ReceiveReady += (s, e) =>
+                {
+                    e.Socket.SkipFrame();
+                    signal.Set();
+                };
+
+                push.SendFrame("Hello");
+
+                Assert.True(signal.WaitOne(5000));
+            }
+        }
+
+        [Fact]
         public void AddSocketAfterRemoving()
         {
             using (var router1 = new RouterSocket())
