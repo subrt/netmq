@@ -261,6 +261,42 @@ namespace NetMQ.Tests
             }
         }
 
+#if NET
+        [Fact]
+        public void KeepaliveTimingOnBothEnds()
+        {
+            // On Windows before 10 version 1709 (Windows Server 2016 included), which rejects the per-option keep-alive
+            // timing, the connecting end used to throw on its I/O thread and the accepting end dropped the connection.
+            using (var dealer = new DealerSocket())
+            using (var router = new RouterSocket())
+            {
+                router.Options.TcpKeepalive = true;
+                router.Options.TcpKeepaliveIdle = TimeSpan.FromSeconds(30);
+                router.Options.TcpKeepaliveInterval = TimeSpan.FromSeconds(5);
+                router.Options.Linger = TimeSpan.Zero;
+
+                dealer.Options.TcpKeepalive = true;
+                dealer.Options.TcpKeepaliveIdle = TimeSpan.FromSeconds(30);
+                dealer.Options.TcpKeepaliveInterval = TimeSpan.FromSeconds(5);
+                dealer.Options.Linger = TimeSpan.Zero;
+
+                var port = router.BindRandomPort("tcp://127.0.0.1");
+                dealer.Connect("tcp://127.0.0.1:" + port);
+
+                dealer.SendFrame("1");
+
+                var request = new NetMQMessage();
+                Assert.True(router.TryReceiveMultipartMessage(TimeSpan.FromSeconds(5), ref request));
+                Assert.Equal("1", request.Last.ConvertToString());
+
+                router.SendMoreFrame(request.First.ToByteArray()).SendFrame("2");
+
+                Assert.True(dealer.TryReceiveFrameString(TimeSpan.FromSeconds(5), out string? reply));
+                Assert.Equal("2", reply);
+            }
+        }
+#endif
+
         [Fact]
         public void MultipleLargeMessages()
         {
