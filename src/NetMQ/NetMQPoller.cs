@@ -635,6 +635,20 @@ namespace NetMQ
         {
             // when the sockets SendReady or ReceiveReady changed we marked the poller as dirty in order to reset the poll events
             m_isPollSetDirty = true;
+
+            // The poller only looks at the flag when it wakes. A change made on another thread while it waits would go
+            // unnoticed until something else woke it, so wake it with an empty task.
+            if (IsRunning && !IsPollerThread && m_disposeState == (int)DisposeState.Undisposed)
+            {
+                try
+                {
+                    new Task(() => { }).Start(this);
+                }
+                catch (TaskSchedulerException)
+                {
+                    // The poller started disposing meanwhile, so there is nothing to wake.
+                }
+            }
         }
 
         private void RebuildPollset()
