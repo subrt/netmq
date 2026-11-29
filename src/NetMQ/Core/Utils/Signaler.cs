@@ -99,8 +99,10 @@ namespace NetMQ.Core.Utils
 
         public bool WaitEvent(int timeout)
         {
+            // Poll takes microseconds in an int: cap the wait rather than overflow into a negative, infinite one.
+            // The callers wait again for whatever is left.
             int timeoutInMicroSeconds = (timeout >= 0)
-                ? timeout * 1000
+                ? (timeout > int.MaxValue / 1000 ? int.MaxValue : timeout * 1000)
                 : Timeout.Infinite;
 
             if (m_readSocket.Connected)
