@@ -249,35 +249,8 @@ namespace NetMQ.Core.Transports.Tcp
                     // macOS may report EINVAL here while the socket is still connecting.
                 }
 
-                // As long as the TCP keep-alive option is not -1 (indicating no change),
-                if (m_options.TcpKeepalive != -1)
-                {
-                    // Set the TCP keep-alive option values to the underlying socket.
-                    m_s.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, m_options.TcpKeepalive);
-
-#if NET
-                    if (m_options.TcpKeepaliveIdle != -1)
-                        m_s.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, m_options.TcpKeepaliveIdle / 1000);
-                    if (m_options.TcpKeepaliveIntvl != -1)
-                        m_s.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, m_options.TcpKeepaliveIntvl / 1000);
-                    if (m_options.TcpKeepaliveCnt != -1)
-                        m_s.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, m_options.TcpKeepaliveCnt);
-#else
-                    if (m_options.TcpKeepaliveIdle != -1 && m_options.TcpKeepaliveIntvl != -1)
-                    {
-                        // Write the TCP keep-alive options to a byte-array, to feed to the IOControl method..
-                        var bytes = new ByteArraySegment(new byte[12]);
-
-                        Endianness endian = BitConverter.IsLittleEndian ? Endianness.Little : Endianness.Big;
-
-                        bytes.PutInteger(endian, m_options.TcpKeepalive, 0);
-                        bytes.PutInteger(endian, m_options.TcpKeepaliveIdle, 4);
-                        bytes.PutInteger(endian, m_options.TcpKeepaliveIntvl, 8);
-
-                        m_s.IOControl(IOControlCode.KeepAliveValues, (byte[])bytes, null);
-                    }
-#endif
-                }
+                // Set the TCP keep-alive option values to the underlying socket.
+                TcpKeepalive.Apply(m_s, m_options);
 
                 // Create the engine object for this connection.
                 var engine = new StreamEngine(m_s, m_options, m_endpoint);
