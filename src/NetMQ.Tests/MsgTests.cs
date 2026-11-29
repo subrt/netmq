@@ -295,5 +295,29 @@ namespace NetMQ.Tests
             
             Assert.Equal(2 + 3 + 4, sum);
         }
+
+        [Fact]
+        public void SliceOfMsgWithOffset()
+        {
+            byte[] buffer = new byte[6] {1,2,3,4,5,6};
+            Msg msg = new Msg();
+            msg.InitGC(buffer, 2, 4);
+
+            Assert.Equal(new byte[] {5, 6}, msg.Slice(2).ToArray());
+            Assert.Equal(new byte[] {4, 5}, msg.Slice(1, 2).ToArray());
+            Assert.Equal(new byte[] {3, 4, 5, 6}, msg.Slice(0, 4).ToArray());
+            Assert.Equal(0, msg.Slice(4).Length);
+        }
+
+        [Fact]
+        public void SliceOfMsgWithOffsetBeyondSize()
+        {
+            byte[] buffer = new byte[6] {1,2,3,4,5,6};
+            Msg msg = new Msg();
+            msg.InitGC(buffer, 2, 2);
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => msg.Slice(3).ToArray());
+            Assert.Throws<ArgumentOutOfRangeException>(() => msg.Slice(1, 2).ToArray());
+        }
     }
 }
