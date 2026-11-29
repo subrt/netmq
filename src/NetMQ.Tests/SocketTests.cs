@@ -211,6 +211,53 @@ namespace NetMQ.Tests
         }
 
         [Fact]
+        public void KeepaliveTimingOnBothEnds()
+        {
+            // On Windows before 10 version 1709 (Windows Server 2016 included), which rejects the per-option keep-alive
+            // timing, the connecting end used to throw on its I/O thread and the accepting end dropped the connection.
+            KeepaliveTimingCarriesMessages(TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(5));
+        }
+
+        [Fact]
+        public void KeepaliveTimingUnderASecond()
+        {
+            // TCP_KEEPIDLE and TCP_KEEPINTVL take whole seconds, and Windows and Linux reject 0; 500 ms used to become
+            // 0, and the connecting end threw on its I/O thread.
+            KeepaliveTimingCarriesMessages(TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(500));
+        }
+
+        private static void KeepaliveTimingCarriesMessages(TimeSpan idle, TimeSpan interval)
+        {
+            using (var dealer = new DealerSocket())
+            using (var router = new RouterSocket())
+            {
+                router.Options.TcpKeepalive = true;
+                router.Options.TcpKeepaliveIdle = idle;
+                router.Options.TcpKeepaliveInterval = interval;
+                router.Options.Linger = TimeSpan.Zero;
+
+                dealer.Options.TcpKeepalive = true;
+                dealer.Options.TcpKeepaliveIdle = idle;
+                dealer.Options.TcpKeepaliveInterval = interval;
+                dealer.Options.Linger = TimeSpan.Zero;
+
+                var port = router.BindRandomPort("tcp://127.0.0.1");
+                dealer.Connect("tcp://127.0.0.1:" + port);
+
+                dealer.SendFrame("1");
+
+                var request = new NetMQMessage();
+                Assert.True(router.TryReceiveMultipartMessage(TimeSpan.FromSeconds(5), ref request));
+                Assert.Equal("1", request.Last.ConvertToString());
+
+                router.SendMoreFrame(request.First.ToByteArray()).SendFrame("2");
+
+                Assert.True(dealer.TryReceiveFrameString(TimeSpan.FromSeconds(5), out string? reply));
+                Assert.Equal("2", reply);
+            }
+        }
+
+        [Fact]
         public void MultipleLargeMessages()
         {
             var largeMessage = new byte[12000];
