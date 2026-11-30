@@ -131,6 +131,124 @@ namespace NetMQ.Tests
         }
 
         [Fact]
+        public void PeerThatDoesNotCompleteTheHandshakeIsDisconnected()
+        {
+            using var socket = new DealerSocket();
+            Assert.Equal(TimeSpan.FromSeconds(30), socket.Options.HandshakeInterval);
+            socket.Options.HandshakeInterval = TimeSpan.FromMilliseconds(200);
+            int port = socket.BindRandomPort("tcp://127.0.0.1");
+
+            using var raw = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            raw.Connect(IPAddress.Loopback, port);
+            raw.ReceiveTimeout = 5000;
+
+            // The peer reads the socket's greeting and sends nothing.
+            var buffer = new byte[64];
+            int read;
+            try
+            {
+                while ((read = raw.Receive(buffer)) > 0)
+                {
+                }
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+            {
+                read = 0;
+            }
+
+            Assert.Equal(0, read);
+        }
+
+        [Fact]
+        public void PeerThatStallsTheSecurityHandshakeIsDisconnected()
+        {
+            using var socket = new DealerSocket();
+            socket.Options.HandshakeInterval = TimeSpan.FromMilliseconds(200);
+            int port = socket.BindRandomPort("tcp://127.0.0.1");
+
+            using var raw = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            raw.Connect(IPAddress.Loopback, port);
+            raw.Send(new byte[64]
+            {
+                0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0x7f, 3, 0, (byte) 'N', (byte) 'U', (byte) 'L', (byte) 'L',
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+            }); // V3 Greeting, and then no READY
+            raw.ReceiveTimeout = 5000;
+
+            var buffer = new byte[256];
+            int read;
+            try
+            {
+                while ((read = raw.Receive(buffer)) > 0)
+                {
+                }
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+            {
+                read = 0;
+            }
+
+            Assert.Equal(0, read);
+        }
+
+        [Fact]
+        public void HandshakeIntervalDoesNotEndACompletedConnection()
+        {
+            using var server = new DealerSocket();
+            using var client = new DealerSocket();
+            server.Options.HandshakeInterval = TimeSpan.FromMilliseconds(100);
+            client.Options.HandshakeInterval = TimeSpan.FromMilliseconds(100);
+            server.Monitor("inproc://handshake-interval-monitor", SocketEvents.Disconnected);
+            using var monitor = new PairSocket();
+            monitor.Connect("inproc://handshake-interval-monitor");
+            int port = server.BindRandomPort("tcp://127.0.0.1");
+            client.Connect($"tcp://127.0.0.1:{port}");
+
+            client.SendFrame("Hello");
+            Assert.Equal("Hello", server.ReceiveFrameString());
+
+            Thread.Sleep(500);
+
+            // The connection outlived the interval: no disconnect, and it still carries messages.
+            Assert.False(monitor.TryReceiveFrameBytes(TimeSpan.FromMilliseconds(100), out _));
+            client.SendFrame("Again");
+            Assert.True(server.TryReceiveFrameString(TimeSpan.FromSeconds(2), out var again));
+            Assert.Equal("Again", again);
+        }
+
+        [Fact]
+        public void HandshakeIntervalDoesNotEndACompletedV2Connection()
+        {
+            using var raw = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            using var socket = new DealerSocket();
+            socket.Options.HandshakeInterval = TimeSpan.FromMilliseconds(100);
+
+            int port = socket.BindRandomPort("tcp://127.0.0.1");
+            raw.Connect(IPAddress.Loopback, port);
+
+            ReadRawXBytes(raw, 10); // preamble
+            raw.Send(new byte[] { 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0x7f, 1, 5 }); // Signature
+            raw.Send(new byte[] { 0, 0 }); // Empty Identity
+            ReadRawXBytes(raw, 4); // rest of the greeting and the identity
+
+            Thread.Sleep(500);
+
+            // A connection closed by the engine reads as 0 bytes or a reset here.
+            Assert.True(socket.TrySendFrame(TimeSpan.FromSeconds(2), new byte[] { 6 }));
+            raw.ReceiveTimeout = 2000;
+            var message = new byte[3];
+            int read = 0;
+            while (read < message.Length)
+            {
+                int n = raw.Receive(message, read, message.Length - read, SocketFlags.None);
+                Assert.True(n > 0, "the connection was closed");
+                read += n;
+            }
+            Assert.Equal(new byte[] { 0, 1, 6 }, message);
+        }
+
+        [Fact]
         public void HeartbeatEnabled()
         {
             using (var sub = new SubscriberSocket())

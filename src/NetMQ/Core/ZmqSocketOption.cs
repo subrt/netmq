@@ -350,6 +350,12 @@
         DisconnectMessage = 60,
 
         /// <summary>
+        /// Time in milliseconds a new connection has to complete its handshake before it is closed;
+        /// 0 means no limit. The default is 30 seconds.
+        /// </summary>
+        HandshakeInterval = 66,
+
+        /// <summary>
         /// Specifies the byte-order: big-endian, vs little-endian.
         /// </summary>
         Endian = 1000,
