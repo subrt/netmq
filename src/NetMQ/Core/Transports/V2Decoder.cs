@@ -9,7 +9,7 @@ namespace NetMQ.Core.Transports
 
         private readonly ByteArraySegment m_tmpbuf;
         private Msg m_inProgress;
-        private readonly long m_maxmsgsize;
+        private long m_maxmsgsize;
         private MsgFlags m_msgFlags;
 
         public V2Decoder(int bufsize, long maxmsgsize, Endianness endian)
@@ -25,7 +25,15 @@ namespace NetMQ.Core.Transports
             m_inProgress = new Msg();
             m_inProgress.InitEmpty();
         }
-        
+
+        /// <summary>
+        /// The maximum size of a message, -1 for no limit. It applies from the next message header on.
+        /// </summary>
+        public long MaxMessageSize
+        {
+            set => m_maxmsgsize = value;
+        }
+
         protected override DecodeResult Next()
         {
             switch (State)
