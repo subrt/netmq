@@ -126,6 +126,11 @@ namespace NetMQ.Core.Transports
         private const int PreambleSize = 10;
         private const int GreetingSizeV3 = 64;
 
+        // The largest command accepted during the security handshake. HELLO, WELCOME, INITIATE and READY
+        // are a few hundred bytes with their metadata; a larger limit would let a peer that holds no key make
+        // the engine allocate whatever a frame header announces, up to MaxMessageSize, before any check.
+        private const int MaxHandshakeCommandSize = 64 * 1024;
+
         // Position of the version field in the greeting.
         private const int VersionPos = 10;
 
@@ -874,8 +879,11 @@ namespace NetMQ.Core.Transports
                                 else
                                 {
                                     m_encoder = new V2Encoder(Config.OutBatchSize, m_options.Endian);
-                                    m_decoder = new V2Decoder(Config.InBatchSize, m_options.MaxMessageSize, m_options.Endian);
-                                    
+                                    long handshakeLimit = m_options.MaxMessageSize >= 0
+                                        ? Math.Min(m_options.MaxMessageSize, MaxHandshakeCommandSize)
+                                        : MaxHandshakeCommandSize;
+                                    m_decoder = new V2Decoder(Config.InBatchSize, handshakeLimit, m_options.Endian);
+
                                     if (m_options.Mechanism == MechanismType.Null
                                         && ByteArrayUtility.AreEqual(m_greeting, 12, NullMechanismBytes, 0, 20))
                                         m_mechanism = new NullMechanism(m_session!, m_options);
@@ -1209,6 +1217,10 @@ namespace NetMQ.Core.Transports
                 
                 m_session!.Flush();
             }
+
+            // The handshake is over: messages may be as large as the socket allows.
+            if (m_decoder is V2Decoder decoder)
+                decoder.MaxMessageSize = m_options.MaxMessageSize;
 
             m_nextMsg = PullAndEncode;
             m_processMsg = DecodeAndPush;

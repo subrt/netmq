@@ -69,6 +69,68 @@ namespace NetMQ.Tests
         }
 
         [Fact]
+        public void HandshakeCommandLargerThanTheLimitDisconnectsThePeer()
+        {
+            // A peer that holds no key announces a 256 MB command right after its greeting. The engine
+            // used to allocate the announced size and wait for the bytes; it must refuse it instead.
+            using var socket = new DealerSocket();
+            socket.Options.CurveServer = true;
+            socket.Options.CurveCertificate = new NetMQCertificate();
+            int port = socket.BindRandomPort("tcp://127.0.0.1");
+
+            using var raw = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            raw.Connect(IPAddress.Loopback, port);
+            raw.Send(new byte[64]
+            {
+                0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0x7f, 3, 0, (byte) 'C', (byte) 'U', (byte) 'R', (byte) 'V',
+                (byte) 'E', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+            }); // V3 Greeting
+            ReadRawXBytes(raw, 64);
+
+            raw.Send(new byte[] { 0x06, 0, 0, 0, 0, 0x10, 0, 0, 0 }); // a large command of 256 MB
+
+            raw.ReceiveTimeout = 5000;
+            int read;
+            try
+            {
+                read = raw.Receive(new byte[16]);
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+            {
+                read = 0;
+            }
+
+            Assert.Equal(0, read);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void MessageLargerThanTheHandshakeLimitPassesAfterTheHandshake(bool curve)
+        {
+            using var server = new DealerSocket();
+            using var client = new DealerSocket();
+            if (curve)
+            {
+                var serverPair = new NetMQCertificate();
+                server.Options.CurveServer = true;
+                server.Options.CurveCertificate = serverPair;
+                client.Options.CurveServerKey = serverPair.PublicKey;
+                client.Options.CurveCertificate = new NetMQCertificate();
+            }
+            int port = server.BindRandomPort("tcp://127.0.0.1");
+            client.Connect($"tcp://127.0.0.1:{port}");
+
+            var message = new byte[1024 * 1024];
+            new Random(1).NextBytes(message);
+            client.SendFrame(message);
+
+            Assert.True(server.TryReceiveFrameBytes(TimeSpan.FromSeconds(5), out var received));
+            Assert.Equal(message, received);
+        }
+
+        [Fact]
         public void HeartbeatEnabled()
         {
             using (var sub = new SubscriberSocket())
