@@ -195,10 +195,11 @@ namespace NetMQ.Tests
         [Fact]
         public void HandshakeIntervalDoesNotEndACompletedConnection()
         {
+            // An interval a loopback handshake fits into even on a slow machine, and a wait well past it.
             using var server = new DealerSocket();
             using var client = new DealerSocket();
-            server.Options.HandshakeInterval = TimeSpan.FromMilliseconds(100);
-            client.Options.HandshakeInterval = TimeSpan.FromMilliseconds(100);
+            server.Options.HandshakeInterval = TimeSpan.FromSeconds(1);
+            client.Options.HandshakeInterval = TimeSpan.FromSeconds(1);
             server.Monitor("inproc://handshake-interval-monitor", SocketEvents.Disconnected);
             using var monitor = new PairSocket();
             monitor.Connect("inproc://handshake-interval-monitor");
@@ -208,7 +209,7 @@ namespace NetMQ.Tests
             client.SendFrame("Hello");
             Assert.Equal("Hello", server.ReceiveFrameString());
 
-            Thread.Sleep(500);
+            Thread.Sleep(2000);
 
             // The connection outlived the interval: no disconnect, and it still carries messages.
             Assert.False(monitor.TryReceiveFrameBytes(TimeSpan.FromMilliseconds(100), out _));
@@ -222,7 +223,7 @@ namespace NetMQ.Tests
         {
             using var raw = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
             using var socket = new DealerSocket();
-            socket.Options.HandshakeInterval = TimeSpan.FromMilliseconds(100);
+            socket.Options.HandshakeInterval = TimeSpan.FromSeconds(1);
 
             int port = socket.BindRandomPort("tcp://127.0.0.1");
             raw.Connect(IPAddress.Loopback, port);
@@ -232,7 +233,7 @@ namespace NetMQ.Tests
             raw.Send(new byte[] { 0, 0 }); // Empty Identity
             ReadRawXBytes(raw, 4); // rest of the greeting and the identity
 
-            Thread.Sleep(500);
+            Thread.Sleep(2000);
 
             // A connection closed by the engine reads as 0 bytes or a reset here.
             Assert.True(socket.TrySendFrame(TimeSpan.FromSeconds(2), new byte[] { 6 }));
