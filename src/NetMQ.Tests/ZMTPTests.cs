@@ -116,6 +116,70 @@ namespace NetMQ.Tests
         }
 
         [Fact]
+        public void PeerThatGoesSilentAfterAMessageIsDisconnectedByTheHeartbeat()
+        {
+            // Input from the peer cancels the heartbeat timeout; a peer that then stops answering PINGs must still
+            // be disconnected once the timeout passes.
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+            using var socket = new DealerSocket();
+            socket.Options.HeartbeatInterval = TimeSpan.FromMilliseconds(100);
+            socket.Options.HeartbeatTimeout = TimeSpan.FromMilliseconds(300);
+            socket.Connect($"tcp://127.0.0.1:{port}");
+
+            using var peer = listener.AcceptSocket();
+            listener.Stop();
+            peer.Send(new byte[64]
+            {
+                0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0x7f, 3, 0, (byte) 'N', (byte) 'U', (byte) 'L', (byte) 'L',
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+            }); // V3 Greeting
+            peer.Send(new byte[43]
+            {
+                4, 41,
+                5, (byte) 'R', (byte) 'E', (byte) 'A', (byte) 'D', (byte) 'Y',
+                11, (byte) 'S', (byte) 'o', (byte) 'c', (byte) 'k', (byte) 'e', (byte) 't', (byte) '-',
+                (byte) 'T', (byte) 'y', (byte) 'p', (byte) 'e',
+                0, 0, 0, 6, (byte) 'D', (byte) 'E', (byte) 'A', (byte) 'L', (byte) 'E', (byte) 'R',
+                8, (byte) 'I', (byte) 'd', (byte) 'e', (byte) 'n', (byte) 't', (byte) 'i', (byte) 't',
+                (byte) 'y',
+                0, 0, 0, 0
+            }); // Ready Command
+            peer.Send(new byte[] { 0, 1, 7 }); // one message, then silence
+
+            Assert.True(socket.TryReceiveFrameBytes(TimeSpan.FromSeconds(2), out var message));
+            Assert.Equal(new byte[] { 7 }, message);
+
+            // The peer reads what the socket sends (its greeting, READY, PINGs) and answers nothing: the socket
+            // must close the connection, which reads here as 0 bytes or a reset.
+            peer.ReceiveTimeout = 5000;
+            var buffer = new byte[256];
+            var closed = false;
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            while (!closed && stopwatch.Elapsed < TimeSpan.FromSeconds(5))
+            {
+                try
+                {
+                    closed = peer.Receive(buffer) == 0;
+                }
+                catch (SocketException e) when (e.SocketErrorCode != SocketError.TimedOut)
+                {
+                    closed = true;
+                }
+                catch (SocketException)
+                {
+                    break;
+                }
+            }
+
+            Assert.True(closed, "the heartbeat timeout closed the silent connection");
+            Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(3), $"closed after {stopwatch.Elapsed}");
+        }
+
+        [Fact]
         public void HeartbeatEnabled()
         {
             using (var sub = new SubscriberSocket())
