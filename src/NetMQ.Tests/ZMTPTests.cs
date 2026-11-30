@@ -69,6 +69,53 @@ namespace NetMQ.Tests
         }
 
         [Fact]
+        public void MessageThatTakesLongerThanTheHeartbeatTimeoutToArriveIsReceived()
+        {
+            // A slow link: one message takes about a second to arrive, five heartbeat timeouts. The peer's
+            // answer to a PING would be queued behind it, so the connection is alive only by the bytes arriving.
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+            using var socket = new DealerSocket();
+            socket.Options.HeartbeatInterval = TimeSpan.FromMilliseconds(100);
+            socket.Options.HeartbeatTimeout = TimeSpan.FromMilliseconds(200);
+            socket.Connect($"tcp://127.0.0.1:{port}");
+
+            using var peer = listener.AcceptSocket();
+            listener.Stop();
+            peer.Send(new byte[64]
+            {
+                0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0x7f, 3, 0, (byte) 'N', (byte) 'U', (byte) 'L', (byte) 'L',
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+            }); // V3 Greeting
+            peer.Send(new byte[43]
+            {
+                4, 41,
+                5, (byte) 'R', (byte) 'E', (byte) 'A', (byte) 'D', (byte) 'Y',
+                11, (byte) 'S', (byte) 'o', (byte) 'c', (byte) 'k', (byte) 'e', (byte) 't', (byte) '-',
+                (byte) 'T', (byte) 'y', (byte) 'p', (byte) 'e',
+                0, 0, 0, 6, (byte) 'D', (byte) 'E', (byte) 'A', (byte) 'L', (byte) 'E', (byte) 'R',
+                8, (byte) 'I', (byte) 'd', (byte) 'e', (byte) 'n', (byte) 't', (byte) 'i', (byte) 't',
+                (byte) 'y',
+                0, 0, 0, 0
+            }); // Ready Command
+
+            const int size = 100_000;
+            peer.Send(new byte[] { 0x02, 0, 0, 0, 0, 0, 0x01, 0x86, 0xa0 }); // a large message of 100 000 bytes
+            var chunk = new byte[size / 20];
+            for (int i = 0; i < 20; i++)
+            {
+                Thread.Sleep(50);
+                peer.Send(chunk);
+            }
+
+            Assert.True(socket.TryReceiveFrameBytes(TimeSpan.FromSeconds(2), out var message));
+            Assert.Equal(size, message!.Length);
+        }
+
+        [Fact]
         public void HeartbeatEnabled()
         {
             using (var sub = new SubscriberSocket())
