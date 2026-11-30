@@ -397,6 +397,9 @@ namespace NetMQ.Core.Transports
                         case Action.InCompleted:
                             m_insize = EndRead(socketError, bytesTransferred);
 
+                            if (m_insize > 0)
+                                CancelHeartbeatTimeouts();
+
                             ProcessInput();
                             break;
                         case Action.ActivateIn:
@@ -1284,17 +1287,9 @@ namespace NetMQ.Core.Transports
             var result = m_mechanism!.Decode(ref msg);
             if (result != PushMsgResult.Ok)
                 return result;
-            
-            if (m_hasTimeoutTimer) {
-                m_hasTimeoutTimer = false;
-                m_ioObject!.CancelTimer(HeartbeatTimeoutTimerId);
-            }
-            
-            if (m_hasTtlTimer) {
-                m_hasTtlTimer = false;
-                m_ioObject!.CancelTimer(HeartbeatTtlTimerId);
-            }
-            
+
+            CancelHeartbeatTimeouts();
+
             if (msg.HasCommand)
                 ProcessCommandMessage(ref msg);
 
@@ -1305,6 +1300,22 @@ namespace NetMQ.Core.Transports
             return result;
         }
         
+        // Anything from the peer shows the connection is alive: a PING's answer may be queued behind a message that
+        // takes longer than the timeout to arrive on a slow link, and waiting for a whole message would close a
+        // healthy connection in the middle of every such message.
+        void CancelHeartbeatTimeouts()
+        {
+            if (m_hasTimeoutTimer) {
+                m_hasTimeoutTimer = false;
+                m_ioObject!.CancelTimer(HeartbeatTimeoutTimerId);
+            }
+
+            if (m_hasTtlTimer) {
+                m_hasTtlTimer = false;
+                m_ioObject!.CancelTimer(HeartbeatTtlTimerId);
+            }
+        }
+
         PushMsgResult PushOneThenDecodeAndPush (ref Msg msg)
         {
             var result = m_session!.PushMsg(ref msg);
