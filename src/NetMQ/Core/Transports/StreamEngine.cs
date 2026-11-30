@@ -1199,7 +1199,7 @@ namespace NetMQ.Core.Transports
 #nullable enable
         void MechanismReady ()
         {
-            if (m_options.HeartbeatInterval > 0)
+            if (m_options.HeartbeatInterval > 0 && !m_hasHeartbeatTimer)
             {
                 m_ioObject!.AddTimer(m_options.HeartbeatInterval, HeartbeatIntervalTimerId);
                 m_hasHeartbeatTimer = true;

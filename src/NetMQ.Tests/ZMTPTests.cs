@@ -85,6 +85,56 @@ namespace NetMQ.Tests
         }
 
         [Fact]
+        public void RouterHeartbeatTimerIsCancelledWhenTheRoutingIdCannotBePushed()
+        {
+            // A ROUTER's engine cannot push the peer's routing id when the session's pipe is being shut
+            // down (here by Unbind) as the handshake completes. MechanismReady then returns early and is
+            // called again. It added a heartbeat timer each time, the engine cancelled only one when it
+            // terminated, and the other fired on the unplugged engine: a NullReferenceException on the
+            // I/O thread, which ends the process (#1010).
+            using (var router = new RouterSocket())
+            {
+                router.Options.HeartbeatInterval = TimeSpan.FromMilliseconds(50);
+                router.BindRandomPort("tcp://127.0.0.1");
+                var endpoint = router.Options.LastEndpoint!;
+                var port = int.Parse(endpoint.Substring(endpoint.LastIndexOf(':') + 1));
+
+                using (var raw = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+                {
+                    raw.Connect(IPAddress.Loopback, port);
+                    raw.Send(new byte[64]
+                    {
+                        0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0x7f, 3, 0, (byte) 'N', (byte) 'U', (byte) 'L', (byte) 'L',
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+                    }); // V3 Greeting
+                    ReadRawXBytes(raw, 64); // the router's greeting
+
+                    // The session terminates its pipe; the router socket, not used meanwhile, does not
+                    // acknowledge, so the pipe stays shut down and the engine stays alive.
+                    router.Unbind(endpoint);
+                    Thread.Sleep(200);
+
+                    raw.Send(new byte[43]
+                    {
+                        4, 41,
+                        5, (byte) 'R', (byte) 'E', (byte) 'A', (byte) 'D', (byte) 'Y',
+                        11, (byte) 'S', (byte) 'o', (byte) 'c', (byte) 'k', (byte) 'e', (byte) 't', (byte) '-',
+                        (byte) 'T', (byte) 'y', (byte) 'p', (byte) 'e',
+                        0, 0, 0, 6, (byte) 'D', (byte) 'E', (byte) 'A', (byte) 'L', (byte) 'E', (byte) 'R',
+                        8, (byte) 'I', (byte) 'd', (byte) 'e', (byte) 'n', (byte) 't', (byte) 'i', (byte) 't',
+                        (byte) 'y',
+                        0, 0, 0, 0
+                    }); // Ready Command
+                    Thread.Sleep(200);
+                }
+            }
+
+            // Closing the connection terminates the engine; a heartbeat timer left behind fires meanwhile.
+            Thread.Sleep(500);
+        }
+
+        [Fact]
         public void V3Test()
         {
             using (var raw = new StreamSocket())
