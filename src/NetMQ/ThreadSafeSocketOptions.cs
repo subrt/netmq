@@ -399,6 +399,16 @@ namespace NetMQ
         }
 
         /// <summary>
+        /// How long a new connection has to complete its handshake before it is closed;
+        /// <see cref="TimeSpan.Zero"/> means no limit. The default is 30 seconds.
+        /// </summary>
+        public TimeSpan HandshakeInterval
+        {
+            get => GetSocketOptionTimeSpan(ZmqSocketOption.HandshakeInterval);
+            set => SetSocketOptionTimeSpan(ZmqSocketOption.HandshakeInterval, value);
+        }
+
+        /// <summary>
         /// Set message to send to peer upon connecting
         /// </summary>
         public byte[] HelloMessage

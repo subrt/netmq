@@ -64,6 +64,7 @@ namespace NetMQ.Core
             HeartbeatTtl = 0;
             HeartbeatInterval = 0;
             HeartbeatTimeout = -1;
+            HandshakeInterval = 30000;
             HelloMsg = null;
             CanSendHelloMsg = false;
             DisconnectMsg = null;
@@ -318,7 +319,13 @@ namespace NetMQ.Core
         /// Time in milliseconds to wait for a PING response before disconnecting
         /// </summary>
         public int HeartbeatTimeout { get; set; }
-        
+
+        /// <summary>
+        /// Time in milliseconds a new connection has to complete its handshake before it is closed;
+        /// 0 means no limit.
+        /// </summary>
+        public int HandshakeInterval { get; set; }
+
         /// <summary>
         /// Hello msg to send to peer upon connecting
         /// </summary>
@@ -492,6 +499,13 @@ namespace NetMQ.Core
 
                 case ZmqSocketOption.HeartbeatTimeout:
                     HeartbeatTimeout = Get<int>();
+                    break;
+
+                case ZmqSocketOption.HandshakeInterval:
+                    var handshakeInterval = Get<int>();
+                    if (handshakeInterval < 0)
+                        throw new InvalidException($"Options.SetSocketOption(HandshakeInterval, {handshakeInterval}) optionValue must be non-negative.");
+                    HandshakeInterval = handshakeInterval;
                     break;
 
                 case ZmqSocketOption.CurveServer:
@@ -687,6 +701,9 @@ namespace NetMQ.Core
                     if (HeartbeatTimeout == -1)
                         return HeartbeatInterval;
                     return HeartbeatTimeout;
+
+                case ZmqSocketOption.HandshakeInterval:
+                    return HandshakeInterval;
                 
                 case ZmqSocketOption.CurveServer:
                     return Mechanism == MechanismType.Curve && AsServer;

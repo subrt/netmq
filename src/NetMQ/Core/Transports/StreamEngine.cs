@@ -38,6 +38,7 @@ namespace NetMQ.Core.Transports
         const int HeartbeatIntervalTimerId = 1;
         const int HeartbeatTimeoutTimerId = 2;
         const int HeartbeatTtlTimerId = 3;
+        const int HandshakeTimerId = 4;
         
         private readonly byte[] NullMechanismBytes = new byte[20]
         {
@@ -189,6 +190,7 @@ namespace NetMQ.Core.Transports
         private bool m_hasHeartbeatTimer;
         private bool m_hasTtlTimer;
         private bool m_hasTimeoutTimer;
+        private bool m_hasHandshakeTimer;
         private int m_heartbeatTimeout;
 
         public StreamEngine(AsyncSocket handle, Options options, string endpoint)
@@ -266,6 +268,13 @@ namespace NetMQ.Core.Transports
             m_ioObject!.Plug(ioThread);
             m_ioObject!.AddSocket(m_handle!);
 
+            // A peer that never completes the handshake must not hold the connection forever.
+            if (!m_options.RawSocket && m_options.HandshakeInterval > 0)
+            {
+                m_ioObject!.AddTimer(m_options.HandshakeInterval, HandshakeTimerId);
+                m_hasHandshakeTimer = true;
+            }
+
             FeedAction(Action.Start, SocketError.Success, 0);
         }
 
@@ -295,6 +304,8 @@ namespace NetMQ.Core.Transports
                 m_hasHeartbeatTimer = false;
             }
 
+            CancelHandshakeTimer();
+
             // remove handle from proactor.
             m_ioObject!.RemoveSocket(m_handle!);
             
@@ -305,6 +316,15 @@ namespace NetMQ.Core.Transports
 
             // Disconnect from session object.
             m_session = null;
+        }
+
+        private void CancelHandshakeTimer()
+        {
+            if (m_hasHandshakeTimer)
+            {
+                m_ioObject!.CancelTimer(HandshakeTimerId);
+                m_hasHandshakeTimer = false;
+            }
         }
 
         private void Error()
@@ -927,6 +947,11 @@ namespace NetMQ.Core.Transports
             // Switch into the normal message flow.
             m_state = State.Active;
 
+            // Without a security mechanism (ZMTP 1.0 and 2.0) the greeting was the whole handshake;
+            // with one, the handshake ends when the mechanism is ready.
+            if (m_mechanism is null)
+                CancelHandshakeTimer();
+
             m_outsize = 0;
 
             m_sendingState = SendState.Active;
@@ -1183,6 +1208,8 @@ namespace NetMQ.Core.Transports
 #nullable enable
         void MechanismReady ()
         {
+            CancelHandshakeTimer();
+
             if (m_options.HeartbeatInterval > 0)
             {
                 m_ioObject!.AddTimer(m_options.HeartbeatInterval, HeartbeatIntervalTimerId);
@@ -1370,9 +1397,14 @@ namespace NetMQ.Core.Transports
                 m_hasTtlTimer = false;
                 Error();
             } 
-            else if (id == HeartbeatTimeoutTimerId) 
+            else if (id == HeartbeatTimeoutTimerId)
             {
                 m_hasTimeoutTimer = false;
+                Error();
+            }
+            else if (id == HandshakeTimerId)
+            {
+                m_hasHandshakeTimer = false;
                 Error();
             }
             else
