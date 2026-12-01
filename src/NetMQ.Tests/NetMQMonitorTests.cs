@@ -174,9 +174,10 @@ namespace NetMQ.Tests
             public HandshakeEvents(NetMQSocket socket)
             {
                 m_monitor = new NetMQMonitor(socket, "inproc://handshake-events-" + Guid.NewGuid().ToString("N"),
-                    SocketEvents.HandshakeFailed | SocketEvents.HandshakeSucceeded);
+                    SocketEvents.HandshakeFailed | SocketEvents.HandshakeSucceeded | SocketEvents.Disconnected);
                 m_monitor.HandshakeFailed += (s, e) => Failed.Add(e);
                 m_monitor.HandshakeSucceeded += (s, e) => Succeeded.Add(e);
+                m_monitor.Disconnected += (s, e) => Disconnected.Add(e);
                 m_task = m_monitor.StartAsync();
                 Thread.Sleep(100); // the monitor's socket connects to the monitored socket's endpoint
             }
@@ -184,6 +185,8 @@ namespace NetMQ.Tests
             public BlockingCollection<NetMQMonitorHandshakeEventArgs> Failed { get; } = new BlockingCollection<NetMQMonitorHandshakeEventArgs>();
 
             public BlockingCollection<NetMQMonitorHandshakeEventArgs> Succeeded { get; } = new BlockingCollection<NetMQMonitorHandshakeEventArgs>();
+
+            public BlockingCollection<NetMQMonitorSocketEventArgs> Disconnected { get; } = new BlockingCollection<NetMQMonitorSocketEventArgs>();
 
             public void Dispose()
             {
@@ -210,6 +213,7 @@ namespace NetMQ.Tests
 
             Assert.True(events.Failed.TryTake(out var failed, TimeSpan.FromSeconds(5)));
             Assert.Equal(SocketEvents.HandshakeFailed, failed!.SocketEvent);
+            Assert.Equal(ErrorCode.ProtocolNotSupported, failed.ErrorCode); // refused, not a dropped connection
             Assert.StartsWith("127.0.0.1:", failed.RemoteAddress);
             Assert.Null(failed.RoutingId);
             Assert.Empty(events.Succeeded);
@@ -238,6 +242,12 @@ namespace NetMQ.Tests
             Assert.True(clientEvents.Succeeded.TryTake(out var atClient, TimeSpan.FromSeconds(5)));
             Assert.Equal("127.0.0.1:" + port, atClient!.RemoteAddress);
             Assert.Null(atClient.RoutingId); // a DEALER does not receive routing ids
+            Assert.Equal((ErrorCode)0, atServer.ErrorCode);
+
+            // A connection whose handshake completed is no failed handshake when it ends.
+            client.Dispose();
+            Assert.True(serverEvents.Disconnected.TryTake(out _, TimeSpan.FromSeconds(5)), "the server sees the client leave");
+            Thread.Sleep(100);
             Assert.Empty(serverEvents.Failed);
             Assert.Empty(clientEvents.Failed);
         }
@@ -259,6 +269,7 @@ namespace NetMQ.Tests
 
             Assert.True(events.Failed.TryTake(out var failed, TimeSpan.FromSeconds(5)));
             Assert.Equal(clientAddress, failed!.RemoteAddress);
+            Assert.Equal(ErrorCode.ConnectionReset, failed.ErrorCode); // the connection's own end, not a refusal
             Assert.Empty(events.Succeeded);
         }
 
@@ -276,7 +287,80 @@ namespace NetMQ.Tests
 
             Assert.True(events.Failed.TryTake(out var failed, TimeSpan.FromSeconds(5)));
             Assert.Equal(clientAddress, failed!.RemoteAddress);
+            Assert.Equal(ErrorCode.TimedOut, failed.ErrorCode);
             Assert.Empty(events.Succeeded);
+        }
+
+        [Fact]
+        public void ARoutingIdLongerThan255Bytes_FailsTheHandshake()
+        {
+            // A ROUTER routed such a peer under an id no monitor event could carry; Options.Identity refuses one on a sender.
+            using var server = new RouterSocket();
+            using var events = new HandshakeEvents(server);
+            int port = server.BindRandomPort("tcp://127.0.0.1");
+
+            using var tcp = new TcpClient(AddressFamily.InterNetwork);
+            tcp.Connect(IPAddress.Loopback, port);
+            var greeting = new byte[64];
+            greeting[0] = 0xff;
+            greeting[9] = 0x7f;
+            greeting[10] = 3; // ZMTP 3.0
+            System.Text.Encoding.ASCII.GetBytes("NULL").CopyTo(greeting, 12);
+            tcp.Client.Send(greeting);
+            tcp.Client.Send(ReadyCommand("DEALER", new byte[300]));
+
+            Assert.True(events.Failed.TryTake(out var failed, TimeSpan.FromSeconds(5)));
+            Assert.Equal(ErrorCode.ProtocolNotSupported, failed!.ErrorCode);
+            Assert.Empty(events.Succeeded);
+        }
+
+        [Fact]
+        public void AZmtp10Peer_CompletesItsHandshakeOnAPlaintextSocket()
+        {
+            // ZMTP 1.0 has no security handshake: once accepted, its connection is complete, and ends as one.
+            using var server = new RouterSocket();
+            using var events = new HandshakeEvents(server);
+            int port = server.BindRandomPort("tcp://127.0.0.1");
+
+            using (var tcp = new TcpClient(AddressFamily.InterNetwork))
+            {
+                tcp.Connect(IPAddress.Loopback, port);
+                tcp.Client.Send(new byte[] { 0x01, 0x00 }); // an unversioned peer's empty identity frame
+
+                Assert.True(events.Succeeded.TryTake(out var succeeded, TimeSpan.FromSeconds(5)));
+                Assert.StartsWith("127.0.0.1:", succeeded!.RemoteAddress);
+                Assert.Null(succeeded.RoutingId);
+            }
+
+            Assert.True(events.Disconnected.TryTake(out _, TimeSpan.FromSeconds(5)));
+            Thread.Sleep(100);
+            Assert.Empty(events.Failed);
+        }
+
+        // A ZMTP 3 READY command with a Socket-Type and an Identity property.
+        private static byte[] ReadyCommand(string socketType, byte[] identity)
+        {
+            var body = new System.IO.MemoryStream();
+            void Property(string name, byte[] value)
+            {
+                body.WriteByte((byte)name.Length);
+                body.Write(System.Text.Encoding.ASCII.GetBytes(name));
+                body.Write(new[] { (byte)(value.Length >> 24), (byte)(value.Length >> 16), (byte)(value.Length >> 8), (byte)value.Length });
+                body.Write(value);
+            }
+
+            body.WriteByte(5);
+            body.Write(System.Text.Encoding.ASCII.GetBytes("READY"));
+            Property("Socket-Type", System.Text.Encoding.ASCII.GetBytes(socketType));
+            Property("Identity", identity);
+            var payload = body.ToArray();
+
+            var frame = new System.IO.MemoryStream();
+            frame.WriteByte(0x06); // a long command
+            for (int shift = 56; shift >= 0; shift -= 8)
+                frame.WriteByte((byte)((long)payload.Length >> shift));
+            frame.Write(payload);
+            return frame.ToArray();
         }
 
         [Fact]

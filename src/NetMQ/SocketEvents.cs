@@ -59,15 +59,19 @@ namespace NetMQ
         Disconnected = 512,
 
         /// <summary>
-        /// A connection ended before its ZMTP handshake completed: the peer sent no valid greeting, failed the security
-        /// mechanism (a CURVE peer without the server's key, for example), or closed or reset the connection first.
-        /// The event carries the peer's address. libzmq's ZMQ_EVENT_HANDSHAKE_FAILED_NO_DETAIL.
+        /// A connection ended before its ZMTP handshake completed. The event carries the peer's address and why:
+        /// <see cref="ErrorCode.ProtocolNotSupported"/> when the peer was refused (no valid greeting, a mechanism
+        /// mismatch, a failed security handshake — a CURVE peer without the server's key, for example),
+        /// <see cref="ErrorCode.ConnectionReset"/> when the connection closed, reset or failed first, and
+        /// <see cref="ErrorCode.TimedOut"/> when the handshake timed out. libzmq's ZMQ_EVENT_HANDSHAKE_FAILED_*.
         /// </summary>
         HandshakeFailed = 2048,
 
         /// <summary>
-        /// A connection completed its ZMTP handshake. The event carries the peer's address and, on a socket that
-        /// receives routing ids (ROUTER), the peer's routing id. libzmq's ZMQ_EVENT_HANDSHAKE_SUCCEEDED.
+        /// A connection completed its ZMTP handshake (a ZMTP 1.0 or 2.0 peer, which has none, once it is accepted).
+        /// The event carries the peer's address and, on a socket that receives routing ids (ROUTER), the routing id the
+        /// peer announced in its handshake — null if it announced none; the ROUTER may still route it under another
+        /// (one it generates, or none for a duplicate without handover). libzmq's ZMQ_EVENT_HANDSHAKE_SUCCEEDED.
         /// </summary>
         HandshakeSucceeded = 4096,
 

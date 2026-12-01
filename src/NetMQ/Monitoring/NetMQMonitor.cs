@@ -156,7 +156,7 @@ namespace NetMQ.Monitoring
                 {
                     var peer = monitorEvent.ConvertArg<MonitorPeer>();
                     InvokeEvent(monitorEvent.Event == SocketEvents.HandshakeFailed ? HandshakeFailed : HandshakeSucceeded,
-                        new NetMQMonitorHandshakeEventArgs(this, monitorEvent.Addr, peer?.RemoteAddress, peer?.RoutingId, monitorEvent.Event));
+                        new NetMQMonitorHandshakeEventArgs(this, monitorEvent.Addr, peer?.RemoteAddress, peer?.RoutingId, peer?.Reason ?? 0, monitorEvent.Event));
                     break;
                 }
                 default:

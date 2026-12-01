@@ -350,12 +350,15 @@ namespace NetMQ.Core.Transports
             }
         }
 
-        private void Error()
+        // handshakeFailure: why the handshake failed, if it had not completed — the connection's own failure
+        // (ConnectionReset: closed, reset or a send/receive error), the handshake timeout (TimedOut), or a refusal
+        // (ProtocolNotSupported, the default: a bad greeting, a mechanism mismatch, a failed security handshake).
+        private void Error(ErrorCode handshakeFailure = ErrorCode.ProtocolNotSupported)
         {
             Debug.Assert(m_session != null);
             m_state = State.Error;
             if (!m_handshakeCompleted && !m_options.RawSocket)
-                m_socket!.EventHandshakeFailed(m_endpoint, m_remoteAddress);
+                m_socket!.EventHandshakeFailed(m_endpoint, m_remoteAddress, handshakeFailure);
             m_socket!.EventDisconnected(m_endpoint, m_handle!);
             m_session!.Flush();
             m_session!.Detach(m_state != State.Handshaking && (m_mechanism is null || m_mechanism!.Status != MechanismStatus.Handshaking) );
@@ -545,7 +548,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesSent == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -585,7 +588,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesReceived == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -665,7 +668,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesSent == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -702,7 +705,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesReceived == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -775,7 +778,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesSent == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -836,7 +839,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesReceived == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -888,7 +891,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesSent == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -924,7 +927,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesReceived == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -999,6 +1002,14 @@ namespace NetMQ.Core.Transports
             if (m_mechanism is null)
                 CancelHandshakeTimer();
 
+            // A ZMTP 1.0 or 2.0 peer has no security handshake (only a NULL-mechanism socket accepts one): its handshake
+            // is complete here. Its routing id travels as its first message, which the engine does not read.
+            if (m_mechanism is null && !m_options.RawSocket && !m_handshakeCompleted)
+            {
+                m_handshakeCompleted = true;
+                m_socket?.EventHandshakeSucceeded(m_endpoint, m_remoteAddress, null);
+            }
+
             m_outsize = 0;
 
             m_sendingState = SendState.Active;
@@ -1022,7 +1033,7 @@ namespace NetMQ.Core.Transports
             if (m_insize == -1)
             {
                 m_insize = 0;
-                Error();
+                Error(ErrorCode.ConnectionReset);
                 return; 
             }
             
@@ -1466,7 +1477,7 @@ namespace NetMQ.Core.Transports
             else if (id == HandshakeTimerId)
             {
                 m_hasHandshakeTimer = false;
-                Error();
+                Error(ErrorCode.TimedOut);
             }
             else
             {

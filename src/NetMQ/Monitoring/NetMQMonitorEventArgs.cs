@@ -63,7 +63,8 @@ namespace NetMQ.Monitoring
 
     /// <summary>
     /// A subclass of <see cref="NetMQMonitorEventArgs"/> raised when a connection's ZMTP handshake ended: it holds the
-    /// peer's address and, on a socket that receives routing ids (ROUTER), the peer's routing id.
+    /// peer's address, on a socket that receives routing ids (ROUTER) the routing id the peer announced, and why a
+    /// handshake failed.
     /// </summary>
     public class NetMQMonitorHandshakeEventArgs : NetMQMonitorEventArgs
     {
@@ -73,13 +74,15 @@ namespace NetMQ.Monitoring
         /// <param name="monitor">The <see cref="NetMQMonitor"/> that raised this event.</param>
         /// <param name="address">The address of the event (the socket's endpoint).</param>
         /// <param name="remoteAddress">The peer's address, "ip:port", or null if it was not known.</param>
-        /// <param name="routingId">The peer's routing id, or null.</param>
+        /// <param name="routingId">The routing id the peer announced, or null.</param>
+        /// <param name="errorCode">Why the handshake failed; 0 when it succeeded.</param>
         /// <param name="socketEvent">The type of socket event that occurred.</param>
-        public NetMQMonitorHandshakeEventArgs(NetMQMonitor monitor, string address, string? remoteAddress, byte[]? routingId, SocketEvents socketEvent)
+        public NetMQMonitorHandshakeEventArgs(NetMQMonitor monitor, string address, string? remoteAddress, byte[]? routingId, ErrorCode errorCode, SocketEvents socketEvent)
             : base(monitor, address, socketEvent)
         {
             RemoteAddress = remoteAddress;
             RoutingId = routingId;
+            ErrorCode = errorCode;
         }
 
         /// <summary>
@@ -88,10 +91,18 @@ namespace NetMQ.Monitoring
         public string? RemoteAddress { get; }
 
         /// <summary>
-        /// Gets the peer's routing id on a socket that receives routing ids (ROUTER) after a successful handshake;
-        /// otherwise null.
+        /// Gets the routing id the peer announced in its handshake, on a socket that receives routing ids (ROUTER) after
+        /// a successful handshake; otherwise null. The ROUTER routes the peer under it unless it was empty (the ROUTER
+        /// generates one) or another connection holds it and the socket does not hand routing ids over.
         /// </summary>
         public byte[]? RoutingId { get; }
+
+        /// <summary>
+        /// Gets why the handshake failed: <see cref="NetMQ.ErrorCode.ProtocolNotSupported"/> (the peer was refused),
+        /// <see cref="NetMQ.ErrorCode.ConnectionReset"/> (the connection closed, reset or failed first) or
+        /// <see cref="NetMQ.ErrorCode.TimedOut"/> (the handshake timed out); 0 for a successful handshake.
+        /// </summary>
+        public ErrorCode ErrorCode { get; }
     }
 
     /// <summary>
