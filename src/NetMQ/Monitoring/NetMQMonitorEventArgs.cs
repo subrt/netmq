@@ -62,6 +62,39 @@ namespace NetMQ.Monitoring
     }
 
     /// <summary>
+    /// A subclass of <see cref="NetMQMonitorEventArgs"/> raised when a connection's ZMTP handshake ended: it holds the
+    /// peer's address and, on a socket that receives routing ids (ROUTER), the peer's routing id.
+    /// </summary>
+    public class NetMQMonitorHandshakeEventArgs : NetMQMonitorEventArgs
+    {
+        /// <summary>
+        /// Create a new NetMQMonitorHandshakeEventArgs.
+        /// </summary>
+        /// <param name="monitor">The <see cref="NetMQMonitor"/> that raised this event.</param>
+        /// <param name="address">The address of the event (the socket's endpoint).</param>
+        /// <param name="remoteAddress">The peer's address, "ip:port", or null if it was not known.</param>
+        /// <param name="routingId">The peer's routing id, or null.</param>
+        /// <param name="socketEvent">The type of socket event that occurred.</param>
+        public NetMQMonitorHandshakeEventArgs(NetMQMonitor monitor, string address, string? remoteAddress, byte[]? routingId, SocketEvents socketEvent)
+            : base(monitor, address, socketEvent)
+        {
+            RemoteAddress = remoteAddress;
+            RoutingId = routingId;
+        }
+
+        /// <summary>
+        /// Gets the peer's address, "ip:port", or null if it was not known.
+        /// </summary>
+        public string? RemoteAddress { get; }
+
+        /// <summary>
+        /// Gets the peer's routing id on a socket that receives routing ids (ROUTER) after a successful handshake;
+        /// otherwise null.
+        /// </summary>
+        public byte[]? RoutingId { get; }
+    }
+
+    /// <summary>
     /// A subclass of <see cref="NetMQMonitorEventArgs"/> that also holds an error code.
     /// </summary>
     public class NetMQMonitorErrorEventArgs : NetMQMonitorEventArgs

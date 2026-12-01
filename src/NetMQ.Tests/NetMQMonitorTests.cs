@@ -1,5 +1,8 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using AsyncIO;
@@ -161,6 +164,118 @@ namespace NetMQ.Tests
                 Assert.Equal(task, completedTask);
             }
             // NOTE If this test fails, it will hang because context.Dispose will block
+        }
+
+        private sealed class HandshakeEvents : IDisposable
+        {
+            private readonly NetMQMonitor m_monitor;
+            private readonly Task m_task;
+
+            public HandshakeEvents(NetMQSocket socket)
+            {
+                m_monitor = new NetMQMonitor(socket, "inproc://handshake-events-" + Guid.NewGuid().ToString("N"),
+                    SocketEvents.HandshakeFailed | SocketEvents.HandshakeSucceeded);
+                m_monitor.HandshakeFailed += (s, e) => Failed.Add(e);
+                m_monitor.HandshakeSucceeded += (s, e) => Succeeded.Add(e);
+                m_task = m_monitor.StartAsync();
+                Thread.Sleep(100); // the monitor's socket connects to the monitored socket's endpoint
+            }
+
+            public BlockingCollection<NetMQMonitorHandshakeEventArgs> Failed { get; } = new BlockingCollection<NetMQMonitorHandshakeEventArgs>();
+
+            public BlockingCollection<NetMQMonitorHandshakeEventArgs> Succeeded { get; } = new BlockingCollection<NetMQMonitorHandshakeEventArgs>();
+
+            public void Dispose()
+            {
+                m_monitor.Stop();
+                m_task.Wait(TimeSpan.FromSeconds(5));
+                m_monitor.Dispose();
+            }
+        }
+
+        [Fact]
+        public void ACurvePeerWithoutTheServersKey_RaisesHandshakeFailedWithItsAddress()
+        {
+            var serverPair = new NetMQCertificate();
+            using var server = new RouterSocket();
+            server.Options.CurveServer = true;
+            server.Options.CurveCertificate = serverPair;
+            using var events = new HandshakeEvents(server);
+            int port = server.BindRandomPort("tcp://127.0.0.1");
+
+            using var client = new DealerSocket();
+            client.Options.CurveServerKey = new NetMQCertificate().PublicKey; // another server's key
+            client.Options.CurveCertificate = new NetMQCertificate();
+            client.Connect("tcp://127.0.0.1:" + port);
+
+            Assert.True(events.Failed.TryTake(out var failed, TimeSpan.FromSeconds(5)));
+            Assert.Equal(SocketEvents.HandshakeFailed, failed!.SocketEvent);
+            Assert.StartsWith("127.0.0.1:", failed.RemoteAddress);
+            Assert.Null(failed.RoutingId);
+            Assert.Empty(events.Succeeded);
+        }
+
+        [Fact]
+        public void ACurvePeerWithTheKey_RaisesHandshakeSucceededOnBothEnds()
+        {
+            var serverPair = new NetMQCertificate();
+            using var server = new RouterSocket();
+            server.Options.CurveServer = true;
+            server.Options.CurveCertificate = serverPair;
+            using var serverEvents = new HandshakeEvents(server);
+            int port = server.BindRandomPort("tcp://127.0.0.1");
+
+            using var client = new DealerSocket();
+            client.Options.Identity = new byte[] { (byte)'p', (byte)'e', (byte)'e', (byte)'r', 1 };
+            client.Options.CurveServerKey = serverPair.PublicKey;
+            client.Options.CurveCertificate = new NetMQCertificate();
+            using var clientEvents = new HandshakeEvents(client);
+            client.Connect("tcp://127.0.0.1:" + port);
+
+            Assert.True(serverEvents.Succeeded.TryTake(out var atServer, TimeSpan.FromSeconds(5)));
+            Assert.StartsWith("127.0.0.1:", atServer!.RemoteAddress);
+            Assert.Equal(client.Options.Identity, atServer.RoutingId); // a ROUTER learns the peer's routing id
+            Assert.True(clientEvents.Succeeded.TryTake(out var atClient, TimeSpan.FromSeconds(5)));
+            Assert.Equal("127.0.0.1:" + port, atClient!.RemoteAddress);
+            Assert.Null(atClient.RoutingId); // a DEALER does not receive routing ids
+            Assert.Empty(serverEvents.Failed);
+            Assert.Empty(clientEvents.Failed);
+        }
+
+        [Fact]
+        public void AConnectionClosedBeforeItsGreeting_RaisesHandshakeFailedWithItsAddress()
+        {
+            using var server = new RouterSocket();
+            using var events = new HandshakeEvents(server);
+            int port = server.BindRandomPort("tcp://127.0.0.1");
+
+            string clientAddress;
+            using (var tcp = new TcpClient(AddressFamily.InterNetwork))
+            {
+                tcp.Connect(IPAddress.Loopback, port);
+                clientAddress = tcp.Client.LocalEndPoint!.ToString()!;
+                Thread.Sleep(100);
+            }
+
+            Assert.True(events.Failed.TryTake(out var failed, TimeSpan.FromSeconds(5)));
+            Assert.Equal(clientAddress, failed!.RemoteAddress);
+            Assert.Empty(events.Succeeded);
+        }
+
+        [Fact]
+        public void APlaintextSubscriber_RaisesHandshakeSucceededWithoutARoutingId()
+        {
+            using var publisher = new PublisherSocket();
+            using var events = new HandshakeEvents(publisher);
+            int port = publisher.BindRandomPort("tcp://127.0.0.1");
+
+            using var subscriber = new SubscriberSocket();
+            subscriber.Connect("tcp://127.0.0.1:" + port);
+
+            Assert.True(events.Succeeded.TryTake(out var succeeded, TimeSpan.FromSeconds(5)));
+            Assert.StartsWith("127.0.0.1:", succeeded!.RemoteAddress);
+            Assert.Null(succeeded.RoutingId);
+            Assert.Empty(events.Failed);
         }
 
         [Fact]

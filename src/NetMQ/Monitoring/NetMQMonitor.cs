@@ -103,6 +103,16 @@ namespace NetMQ.Monitoring
         /// <inheritdoc />
         public event EventHandler<NetMQMonitorSocketEventArgs>? Disconnected;
 
+        /// <summary>
+        /// Raised when a connection ended before its ZMTP handshake completed (see <see cref="SocketEvents.HandshakeFailed"/>).
+        /// </summary>
+        public event EventHandler<NetMQMonitorHandshakeEventArgs>? HandshakeFailed;
+
+        /// <summary>
+        /// Raised when a connection completed its ZMTP handshake (see <see cref="SocketEvents.HandshakeSucceeded"/>).
+        /// </summary>
+        public event EventHandler<NetMQMonitorHandshakeEventArgs>? HandshakeSucceeded;
+
         #endregion
 
         private void Handle(object? sender, NetMQSocketEventArgs socketEventArgs)
@@ -141,6 +151,14 @@ namespace NetMQ.Monitoring
                 case SocketEvents.Disconnected:
                     InvokeEvent(Disconnected, new NetMQMonitorSocketEventArgs(this, monitorEvent.Addr, monitorEvent.ConvertArg<AsyncSocket>(), SocketEvents.Disconnected));
                     break;
+                case SocketEvents.HandshakeFailed:
+                case SocketEvents.HandshakeSucceeded:
+                {
+                    var peer = monitorEvent.ConvertArg<MonitorPeer>();
+                    InvokeEvent(monitorEvent.Event == SocketEvents.HandshakeFailed ? HandshakeFailed : HandshakeSucceeded,
+                        new NetMQMonitorHandshakeEventArgs(this, monitorEvent.Addr, peer?.RemoteAddress, peer?.RoutingId, monitorEvent.Event));
+                    break;
+                }
                 default:
                     throw new Exception("unknown event " + monitorEvent.Event);
             }

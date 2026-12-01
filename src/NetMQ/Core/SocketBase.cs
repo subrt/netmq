@@ -1802,6 +1802,22 @@ namespace NetMQ.Core
             MonitorEvent(new MonitorEvent(SocketEvents.Disconnected, addr, ch));
         }
 
+        public void EventHandshakeFailed(string addr, string? remoteAddress)
+        {
+            if ((m_monitorEvents & SocketEvents.HandshakeFailed) == 0)
+                return;
+
+            MonitorEvent(new MonitorEvent(SocketEvents.HandshakeFailed, addr, new MonitorPeer(remoteAddress, null)));
+        }
+
+        public void EventHandshakeSucceeded(string addr, string? remoteAddress, byte[]? routingId)
+        {
+            if ((m_monitorEvents & SocketEvents.HandshakeSucceeded) == 0)
+                return;
+
+            MonitorEvent(new MonitorEvent(SocketEvents.HandshakeSucceeded, addr, new MonitorPeer(remoteAddress, routingId)));
+        }
+
         private void MonitorEvent(MonitorEvent monitorEvent)
         {
             if (m_monitorSocket == null)

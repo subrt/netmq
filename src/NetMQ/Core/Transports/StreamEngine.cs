@@ -196,6 +196,11 @@ namespace NetMQ.Core.Transports
         private bool m_hasTtlTimer;
         private bool m_hasTimeoutTimer;
         private bool m_hasHandshakeTimer;
+
+        // The peer's address, taken when the connection is handed over (the socket may be gone by the time it ends),
+        // and whether its ZMTP handshake completed: monitor events report both.
+        private readonly string? m_remoteAddress;
+        private bool m_handshakeCompleted;
         private int m_heartbeatTimeout;
 
         public StreamEngine(AsyncSocket handle, Options options, string endpoint)
@@ -208,6 +213,7 @@ namespace NetMQ.Core.Transports
             m_options = options;
             m_plugged = false;
             m_endpoint = endpoint;
+            m_remoteAddress = RemoteAddressOf(handle);
             m_actionsQueue = new Queue<StateMachineAction>();
             m_subscriptionRequired = false;
             
@@ -332,10 +338,24 @@ namespace NetMQ.Core.Transports
             }
         }
 
+        private static string? RemoteAddressOf(AsyncSocket handle)
+        {
+            try
+            {
+                return handle.RemoteEndPoint?.ToString();
+            }
+            catch (Exception)
+            {
+                return null; // a connection reset before it was handed over has no remote end any more
+            }
+        }
+
         private void Error()
         {
             Debug.Assert(m_session != null);
             m_state = State.Error;
+            if (!m_handshakeCompleted && !m_options.RawSocket)
+                m_socket!.EventHandshakeFailed(m_endpoint, m_remoteAddress);
             m_socket!.EventDisconnected(m_endpoint, m_handle!);
             m_session!.Flush();
             m_session!.Detach(m_state != State.Handshaking && (m_mechanism is null || m_mechanism!.Status != MechanismStatus.Handshaking) );
@@ -1236,6 +1256,8 @@ namespace NetMQ.Core.Transports
         void MechanismReady ()
         {
             CancelHandshakeTimer();
+            m_handshakeCompleted = true;
+            m_socket?.EventHandshakeSucceeded(m_endpoint, m_remoteAddress, m_options.RecvIdentity ? m_mechanism!.PeerIdentity : null);
 
             if (m_options.HeartbeatInterval > 0 && !m_hasHeartbeatTimer)
             {
