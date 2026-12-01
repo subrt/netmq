@@ -682,7 +682,79 @@ namespace NetMQ.Tests
                 }
 
                 Assert.True(sender.Join(System.TimeSpan.FromSeconds(10)));
-                Assert.True(received >= pub.Options.ReceiveHighWatermark, $"received {received}");
+
+                // More than was pending at the bound: what stayed in the pipe was read on as the user received.
+                Assert.True(received > pub.Options.ReceiveHighWatermark, $"received {received}");
+            }
+        }
+
+        /// <summary>
+        /// A manual XPUB driven by a poller, one message per event: when only a pipe whose reading stopped at the bound
+        /// holds messages, the socket must still report itself readable (HasIn reads on), or the rest is never read.
+        /// A raw ZMTP peer over TCP: its writes block instead of dropping, so every message must arrive, in order.
+        /// </summary>
+        [Fact]
+        public void ManualPendingMessagesAreReadOnByAPollerOneMessageAtATime()
+        {
+            const int Count = 5000;
+            using (var pub = new XPublisherSocket())
+            using (var poller = new NetMQPoller { pub })
+            {
+                pub.Options.ManualPublisher = true;
+                pub.Options.ReceiveHighWatermark = 50;
+                var port = pub.BindRandomPort("tcp://127.0.0.1");
+
+                var received = new System.Collections.Generic.List<int>();
+                var done = new ManualResetEventSlim();
+                pub.ReceiveReady += (s, e) =>
+                {
+                    if (e.Socket.TryReceiveFrameBytes(out var frame))
+                    {
+                        received.Add(System.BitConverter.ToInt32(frame, 1));
+                        if (received.Count == Count)
+                            done.Set();
+                    }
+                };
+                poller.RunAsync();
+
+                using (var tcp = new System.Net.Sockets.TcpClient())
+                {
+                    tcp.Connect("127.0.0.1", port);
+                    var stream = tcp.GetStream();
+                    var greeting = new byte[64];
+                    greeting[0] = 0xFF;
+                    greeting[9] = 0x7F;
+                    greeting[10] = 3; // ZMTP 3.0
+                    System.Text.Encoding.ASCII.GetBytes("NULL", 0, 4, greeting, 12);
+                    stream.Write(greeting, 0, greeting.Length);
+                    var ready = new System.IO.MemoryStream();
+                    ready.WriteByte(5);
+                    ready.Write(System.Text.Encoding.ASCII.GetBytes("READY"), 0, 5);
+                    ready.WriteByte(11);
+                    ready.Write(System.Text.Encoding.ASCII.GetBytes("Socket-Type"), 0, 11);
+                    ready.Write(new byte[] { 0, 0, 0, 3 }, 0, 4);
+                    ready.Write(System.Text.Encoding.ASCII.GetBytes("SUB"), 0, 3);
+                    var command = ready.ToArray();
+                    stream.Write(new byte[] { 0x04, (byte)command.Length }, 0, 2);
+                    stream.Write(command, 0, command.Length);
+
+                    var frames = new System.IO.MemoryStream();
+                    for (var i = 0; i < Count; i++)
+                    {
+                        frames.WriteByte(0); // a short frame, no more parts
+                        frames.WriteByte(5);
+                        var body = Numbered(i);
+                        frames.Write(body, 0, body.Length);
+                    }
+
+                    var bytes = frames.ToArray();
+                    stream.Write(bytes, 0, bytes.Length);
+
+                    Assert.True(done.Wait(System.TimeSpan.FromSeconds(15)), $"received {received.Count} of {Count}");
+                }
+
+                poller.Stop();
+                Assert.Equal(Enumerable.Range(0, Count), received);
             }
         }
 
