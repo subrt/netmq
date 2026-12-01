@@ -119,14 +119,15 @@ namespace NetMQ.Tests
         public void PeerThatGoesSilentAfterAMessageIsDisconnectedByTheHeartbeat()
         {
             // Input from the peer cancels the heartbeat timeout; a peer that then stops answering PINGs must still
-            // be disconnected once the timeout passes.
+            // be disconnected: the next PING arms the timeout again. The message arrives while a timeout is armed
+            // (after the first PING), so the cancel is real.
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
 
             using var socket = new DealerSocket();
             socket.Options.HeartbeatInterval = TimeSpan.FromMilliseconds(100);
-            socket.Options.HeartbeatTimeout = TimeSpan.FromMilliseconds(300);
+            socket.Options.HeartbeatTimeout = TimeSpan.FromMilliseconds(500);
             socket.Connect($"tcp://127.0.0.1:{port}");
 
             using var peer = listener.AcceptSocket();
@@ -148,7 +149,10 @@ namespace NetMQ.Tests
                 (byte) 'y',
                 0, 0, 0, 0
             }); // Ready Command
-            peer.Send(new byte[] { 0, 1, 7 }); // one message, then silence
+
+            // The first PING goes 100 ms after the handshake and arms the 500 ms timeout; the message arrives in between.
+            Thread.Sleep(250);
+            peer.Send(new byte[] { 0, 1, 7 }); // one message while the timeout is armed, then silence
 
             Assert.True(socket.TryReceiveFrameBytes(TimeSpan.FromSeconds(2), out var message));
             Assert.Equal(new byte[] { 7 }, message);
