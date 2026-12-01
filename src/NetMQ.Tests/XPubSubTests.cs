@@ -602,5 +602,59 @@ namespace NetMQ.Tests
                 Assert.True(identity2.SequenceEqual(pub.Options.Identity), "Identity option must be set to the identity of sub2 here");
             }
         }
+
+        /// <summary>
+        /// A peer can subscribe and leave before its subscription is received. Its pipe is
+        /// terminated by then and must not be subscribed: nothing would ever remove it.
+        /// </summary>
+        [Fact]
+        public void ManualSubscribeAfterThePeerHasLeft()
+        {
+            using (var pub = new XPublisherSocket())
+            {
+                pub.Bind("inproc://manual-subscribe-after-the-peer-has-left");
+                pub.Options.ManualPublisher = true;
+
+                using (var sub = new XSubscriberSocket())
+                {
+                    sub.Connect("inproc://manual-subscribe-after-the-peer-has-left");
+                    sub.SendFrame(new byte[] { 1, (byte)'A' });
+
+                    // The subscription is queued, not received.
+                    Assert.True(pub.Poll(PollEvents.PollIn, System.TimeSpan.FromSeconds(5)).HasIn());
+                }
+
+                // Let the publisher process the end of the peer's pipe.
+                Assert.True(SpinWait.SpinUntil(() => pub.HasIn && AttachedPipes(pub) == 0, System.TimeSpan.FromSeconds(5)));
+
+                var subscription = pub.ReceiveFrameBytes();
+                Assert.Equal(new byte[] { 1, (byte)'A' }, subscription);
+
+                // There is no peer to subscribe, as when it leaves after its subscription is received.
+                Assert.Throws<InvalidException>(() => pub.Subscribe(subscription.Skip(1).ToArray()));
+                Assert.Equal(0, SubscribedPipes(pub, "A"));
+            }
+        }
+
+        private static int AttachedPipes(XPublisherSocket pub)
+        {
+            var distribution = PrivateField<NetMQ.Core.Patterns.Utils.Distribution>(pub.SocketHandle, "m_distribution");
+            return PrivateField<System.Collections.Generic.List<NetMQ.Core.Pipe>>(distribution, "m_pipes").Count;
+        }
+
+        private static int SubscribedPipes(XPublisherSocket pub, string topic)
+        {
+            var subscriptions = PrivateField<NetMQ.Core.Patterns.Utils.MultiTrie>(pub.SocketHandle, "m_subscriptions");
+            var count = 0;
+            subscriptions.Match(System.Text.Encoding.ASCII.GetBytes(topic), (pipe, data, size, arg) => count++, null);
+            return count;
+        }
+
+        private static T PrivateField<T>(object instance, string name)
+        {
+            var field = instance.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.NotNull(field);
+            return (T)field!.GetValue(instance)!;
+        }
     }
 }
