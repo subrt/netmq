@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 using System.Threading;
 using Xunit;
 using NetMQ.Sockets;
@@ -379,6 +380,31 @@ namespace NetMQ.Tests
                 pub.SendFrame("A");
 
                 Assert.Equal("A", sub.ReceiveFrameString());
+            }
+        }
+
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public void EmptyMessageFromSubscriberIsReceived(bool manual, bool broadcast)
+        {
+            using (var pub = new XPublisherSocket())
+            using (var sub = new XSubscriberSocket())
+            {
+                var port = pub.BindRandomPort("tcp://127.0.0.1");
+                pub.Options.ManualPublisher = manual;
+                pub.Options.XPubBroadcast = broadcast;
+
+                sub.Connect("tcp://127.0.0.1:" + port);
+
+                sub.SendFrameEmpty();
+                sub.SendFrame("A");
+
+                Assert.True(pub.TryReceiveFrameBytes(TimeSpan.FromSeconds(5), out byte[]? empty));
+                Assert.Empty(empty);
+
+                Assert.True(pub.TryReceiveFrameString(TimeSpan.FromSeconds(5), out string? message));
+                Assert.Equal("A", message);
             }
         }
 

@@ -396,10 +396,10 @@ namespace NetMQ.Core.Patterns
             // must check if m_lastPipe == null to avoid dequeue at the second frame of a broadcast message
             if (msgPipePair.Value != null && !m_moreIn)
             {
-                if (!m_moreIn && m_broadcastEnabled && msg[0] == 2) {
+                if (!m_moreIn && m_broadcastEnabled && msg.Size > 0 && msg[0] == 2) {
                     m_lastPipeIsBroadcast = true;
                 }
-                if (!m_moreIn && m_manual && (msg[0] == 0 || msg[0] == 1)) {
+                if (!m_moreIn && m_manual && msg.Size > 0 && (msg[0] == 0 || msg[0] == 1)) {
                     m_lastPipeIsBroadcast = false;
                 }
                 m_lastPipe = msgPipePair.Value;
