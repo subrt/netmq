@@ -636,6 +636,70 @@ namespace NetMQ.Tests
             }
         }
 
+        /// <summary>
+        /// A manual XPUB holds at most its receive high-water mark of messages for the user; past it the peer's pipe and
+        /// TCP push back. It held every message its peers sent until the user received it, so a peer that sent faster
+        /// than the user received grew the socket without limit. What arrives arrives in order; an XSUB sender drops what
+        /// does not fit its full pipe, as it always does (it sends upstream through a distributor, as libzmq's does),
+        /// while a TCP peer's session just stops reading.
+        /// </summary>
+        [Fact]
+        public void ManualPendingMessagesAreBoundedByTheReceiveHighWatermark()
+        {
+            const int Count = 10000;
+            using (var pub = new XPublisherSocket())
+            using (var sub = new XSubscriberSocket())
+            {
+                pub.Options.ManualPublisher = true;
+                pub.Bind("inproc://manual-pending-bounded");
+                sub.Connect("inproc://manual-pending-bounded");
+
+                var sender = new Thread(() =>
+                {
+                    for (var i = 0; i < Count; i++)
+                        sub.SendFrame(Numbered(i)); // never an (un)subscription: an XSUB drops an unsubscription it has no subscription for
+                });
+                sender.Start();
+
+                // Let the socket process its commands for a while without receiving: each pass read every pipe into the
+                // pending queue.
+                var until = System.DateTime.UtcNow.AddMilliseconds(500);
+                while (System.DateTime.UtcNow < until)
+                {
+                    pub.Poll(PollEvents.PollIn, System.TimeSpan.FromMilliseconds(10));
+                }
+
+                Assert.True(PendingMessages(pub) <= pub.Options.ReceiveHighWatermark, $"pending {PendingMessages(pub)}");
+
+                var received = 0;
+                var last = -1;
+                while (pub.TryReceiveFrameBytes(System.TimeSpan.FromSeconds(1), out var frame))
+                {
+                    var number = System.BitConverter.ToInt32(frame, 1);
+                    Assert.True(number > last, $"{number} after {last}");
+                    last = number;
+                    received++;
+                }
+
+                Assert.True(sender.Join(System.TimeSpan.FromSeconds(10)));
+                Assert.True(received >= pub.Options.ReceiveHighWatermark, $"received {received}");
+            }
+        }
+
+        private static byte[] Numbered(int i)
+        {
+            var bytes = new byte[5];
+            bytes[0] = (byte)'m';
+            System.BitConverter.GetBytes(i).CopyTo(bytes, 1);
+            return bytes;
+        }
+
+        private static int PendingMessages(XPublisherSocket pub)
+        {
+            var pending = pub.SocketHandle.GetType().GetField("m_pendingMessages", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(pub.SocketHandle)!;
+            return (int)pending.GetType().GetProperty("Count")!.GetValue(pending)!;
+        }
+
         private static int AttachedPipes(XPublisherSocket pub)
         {
             var distribution = PrivateField<NetMQ.Core.Patterns.Utils.Distribution>(pub.SocketHandle, "m_distribution");
