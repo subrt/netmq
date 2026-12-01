@@ -73,6 +73,14 @@ namespace NetMQ.Core.Patterns
         /// </summary>
         private readonly Queue<KeyValuePair<Msg,Pipe>> m_pendingMessages;
 
+        /// <summary>
+        /// Pipes whose reading stopped because <see cref="m_pendingMessages"/> was full: read again, in order, as the user
+        /// receives. Without the bound, every message a peer sends went into <see cref="m_pendingMessages"/> as soon as
+        /// the socket processed commands, however slowly the user received: a peer streaming messages grew it without
+        /// limit, and the pipe's high-water mark and TCP never pushed back.
+        /// </summary>
+        private readonly List<Pipe> m_unreadPipes = new List<Pipe>();
+
         private static readonly MultiTrie.MultiTrieDelegate s_markAsMatching;
         private static readonly MultiTrie.MultiTrieDelegate s_sendUnsubscription;
 
@@ -161,8 +169,21 @@ namespace NetMQ.Core.Patterns
             var sub = new Msg();
             var isBroadcast = false;
             var msgMore = false;
-            while (pipe.Read(ref sub))
+            while (true)
             {
+                // At most the receive high-water mark of messages wait for the user: past it, the rest stays in the pipe
+                // (whose own high-water mark and TCP then push back) until the user has received what is pending. Only
+                // between whole messages: a message's parts are told apart by what came before them.
+                if (!msgMore && PendingIsFull())
+                {
+                    if (!m_unreadPipes.Contains(pipe))
+                        m_unreadPipes.Add(pipe);
+                    break;
+                }
+
+                if (!pipe.Read(ref sub))
+                    break;
+
                 // Apply the subscription to the trie.
                 int size = sub.Size;
                 var msgMoreTmp = sub.HasMore;
@@ -325,6 +346,32 @@ namespace NetMQ.Core.Patterns
 
             // remove a reference to a dead pipe
             if (m_lastPipe == pipe) m_lastPipe = null;
+
+            m_unreadPipes.Remove(pipe);
+        }
+
+        // Manual mode only: there the user must receive to subscribe anyone, so what waits is read in time; a plain XPUB
+        // whose user never receives still applies every subscription as it arrives.
+        private bool PendingIsFull()
+        {
+            if (!m_manual)
+                return false;
+
+            var limit = m_options.ReceiveHighWatermark;
+            return limit > 0 && m_pendingMessages.Count >= limit;
+        }
+
+        /// <summary>
+        /// Read on from the pipes whose reading stopped at the bound, while there is room.
+        /// </summary>
+        private void ReadUnreadPipes()
+        {
+            while (m_unreadPipes.Count > 0 && !PendingIsFull())
+            {
+                var pipe = m_unreadPipes[0];
+                m_unreadPipes.RemoveAt(0);
+                XReadActivated(pipe);
+            }
         }
 
         /// <summary>
@@ -382,6 +429,9 @@ namespace NetMQ.Core.Patterns
         protected override bool XRecv(ref Msg msg)
         {
 
+            if (m_pendingMessages.Count == 0)
+                ReadUnreadPipes();
+
             // If there is at least one
             if (m_pendingMessages.Count == 0)
             {
@@ -417,6 +467,9 @@ namespace NetMQ.Core.Patterns
 
         protected override bool XHasIn()
         {
+            if (m_pendingMessages.Count == 0)
+                ReadUnreadPipes();
+
             return m_pendingMessages.Count != 0;
         }
     }
