@@ -195,9 +195,14 @@ namespace NetMQ.Core.Patterns
                     m_pendingMessages.Enqueue(new KeyValuePair<Msg, Pipe>(sub, pipe));
                     isBroadcast = true;
                 }
-                else // process message unrelated to sub/unsub/broadcast
+                else if (m_options.SocketType != ZmqSocketType.Pub) // process message unrelated to sub/unsub/broadcast
                 {
                     m_pendingMessages.Enqueue(new KeyValuePair<Msg, Pipe>(sub, pipe));
+                }
+                else
+                {
+                    // A PUB socket never processes user messages.
+                    sub.Close();
                 }
                 msgMore = msgMoreTmp;
             }
