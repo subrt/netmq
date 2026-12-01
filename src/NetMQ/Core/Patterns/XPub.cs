@@ -405,6 +405,12 @@ namespace NetMQ.Core.Patterns
                 m_lastPipe = msgPipePair.Value;
             }
             m_options.Identity = m_lastPipe?.Identity;
+
+            // If the distributor doesn't know about this pipe it must have already
+            // been terminated and thus we can't allow manual subscriptions.
+            if (m_manual && m_lastPipe != null && !m_distribution.HasPipe(m_lastPipe))
+                m_lastPipe = null;
+
             m_moreIn = msgMore;
             return true;
         }

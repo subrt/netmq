@@ -90,6 +90,15 @@ namespace NetMQ.Core.Patterns.Utils
         }
 
         /// <summary>
+        /// Return whether the pipe is attached to the distributor.
+        /// </summary>
+        /// <param name="pipe"></param>
+        public bool HasPipe(Pipe pipe)
+        {
+            return m_pipes.Contains(pipe);
+        }
+
+        /// <summary>
         /// Mark the pipe as matching. Subsequent call to send_to_matching
         /// will send message also to this pipe.
         /// </summary>
