@@ -288,5 +288,55 @@ namespace NetMQ.Tests
                 }
             }
         }
+
+        /// <summary>
+        /// A PUB never receives, so a message from a peer that is not a subscription
+        /// must be released when it is read, not queued for the life of the socket.
+        /// </summary>
+        [Fact]
+        public void PublisherReleasesMessagesFromSubscribers()
+        {
+            const int count = 10;
+            const int size = 4321;
+
+            var pool = new MockBufferPool();
+            BufferPool.SetCustomBufferPool(pool);
+            try
+            {
+                using (var pub = new PublisherSocket())
+                using (var sub = new XSubscriberSocket())
+                {
+                    pub.Bind("inproc://publisher-releases-messages-from-subscribers");
+                    sub.Connect("inproc://publisher-releases-messages-from-subscribers");
+
+                    var message = new byte[size];
+                    message.AsSpan().Fill((byte)'M');
+                    for (var i = 0; i < count; i++)
+                        sub.SendFrame(message);
+
+                    Assert.True(SpinWait.SpinUntil(() =>
+                    {
+                        // HasOut processes the publisher's commands, which reads its pipe.
+                        Assert.True(pub.HasOut);
+                        return Released(pool, size) == count;
+                    }, TimeSpan.FromSeconds(5)), $"released {Released(pool, size)} of {count}");
+                }
+            }
+            finally
+            {
+                BufferPool.SetGCBufferPool();
+            }
+        }
+
+        private static int Released(MockBufferPool pool, int size)
+        {
+            var released = 0;
+            foreach (var buffer in pool.ReturnBuffer)
+            {
+                if (buffer.Length == size)
+                    released++;
+            }
+            return released;
+        }
     }
 }
