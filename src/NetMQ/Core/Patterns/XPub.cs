@@ -74,8 +74,8 @@ namespace NetMQ.Core.Patterns
         private readonly Queue<KeyValuePair<Msg,Pipe>> m_pendingMessages;
 
         /// <summary>
-        /// Pipes whose reading stopped because <see cref="m_pendingMessages"/> was full: read again, in order, as the user
-        /// receives. Without the bound, every message a peer sends went into <see cref="m_pendingMessages"/> as soon as
+        /// Pipes whose reading stopped because <see cref="m_pendingMessages"/> was full: read again, in order, once the user
+        /// has received everything pending (<see cref="ReadUnreadPipes"/>, from XRecv and XHasIn). Without the bound, every message a peer sends went into <see cref="m_pendingMessages"/> as soon as
         /// the socket processed commands, however slowly the user received: a peer streaming messages grew it without
         /// limit, and the pipe's high-water mark and TCP never pushed back.
         /// </summary>
