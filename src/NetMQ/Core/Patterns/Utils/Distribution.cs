@@ -32,6 +32,12 @@ namespace NetMQ.Core.Patterns.Utils
         private readonly List<Pipe> m_pipes;
 
         /// <summary>
+        /// The same pipes as a set, so that <see cref="HasPipe"/> is O(1) as libzmq's is: a manual XPUB asks it for
+        /// every message it receives.
+        /// </summary>
+        private readonly HashSet<Pipe> m_pipeSet = new HashSet<Pipe>();
+
+        /// <summary>
         /// Number of all the pipes to send the next message to.
         /// </summary>
         private int m_matching;
@@ -71,6 +77,8 @@ namespace NetMQ.Core.Patterns.Utils
         /// <param name="pipe"></param>
         public void Attach(Pipe pipe)
         {
+            m_pipeSet.Add(pipe);
+
             // If we are in the middle of sending a message, we'll add new pipe
             // into the list of eligible pipes. Otherwise we add it to the list
             // of active pipes.
@@ -95,7 +103,7 @@ namespace NetMQ.Core.Patterns.Utils
         /// <param name="pipe"></param>
         public bool HasPipe(Pipe pipe)
         {
-            return m_pipes.Contains(pipe);
+            return m_pipeSet.Contains(pipe);
         }
 
         /// <summary>
@@ -143,6 +151,7 @@ namespace NetMQ.Core.Patterns.Utils
             if (m_pipes.IndexOf(pipe) < m_eligible)
                 m_eligible--;
             m_pipes.Remove(pipe);
+            m_pipeSet.Remove(pipe);
         }
 
         /// <summary>
