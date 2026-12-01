@@ -263,6 +263,23 @@ namespace NetMQ.Tests
         }
 
         [Fact]
+        public void AConnectionThatNeverCompletesItsHandshake_RaisesHandshakeFailedWhenItTimesOut()
+        {
+            using var server = new RouterSocket();
+            server.Options.HandshakeInterval = TimeSpan.FromMilliseconds(300);
+            using var events = new HandshakeEvents(server);
+            int port = server.BindRandomPort("tcp://127.0.0.1");
+
+            using var tcp = new TcpClient(AddressFamily.InterNetwork);
+            tcp.Connect(IPAddress.Loopback, port); // connects and stays silent
+            string clientAddress = tcp.Client.LocalEndPoint!.ToString()!;
+
+            Assert.True(events.Failed.TryTake(out var failed, TimeSpan.FromSeconds(5)));
+            Assert.Equal(clientAddress, failed!.RemoteAddress);
+            Assert.Empty(events.Succeeded);
+        }
+
+        [Fact]
         public void APlaintextSubscriber_RaisesHandshakeSucceededWithoutARoutingId()
         {
             using var publisher = new PublisherSocket();
