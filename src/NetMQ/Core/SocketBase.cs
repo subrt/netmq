@@ -91,6 +91,10 @@ namespace NetMQ.Core
         /// <summary>Monitor socket.</summary>
         private SocketBase? m_monitorSocket;
 
+        // Serializes the monitor: a socket's connections live on any of the context's I/O threads, and each raises its
+        // events from its own, while a PAIR socket is not thread-safe (libzmq's _monitor_sync).
+        private readonly object m_monitorSync = new object();
+
         /// <summary>Bitmask of events being monitored.</summary>
         private SocketEvents m_monitorEvents;
 
@@ -1690,33 +1694,36 @@ namespace NetMQ.Core
             if (protocol != Address.InProcProtocol)
                 throw new ProtocolNotSupportedException($"In SocketBase.Monitor({addr},), protocol must be inproc");
 
-            // Register events to monitor
-            m_monitorEvents = events;
-
-            m_monitorSocket = Ctx.CreateSocket(ZmqSocketType.Pair);
-
-            // Never block context termination on pending event messages
-            const int linger = 0;
-
-            try
+            lock (m_monitorSync)
             {
-                m_monitorSocket.SetSocketOption(ZmqSocketOption.Linger, linger);
-            }
-            catch (NetMQException)
-            {
-                StopMonitor();
-                throw;
-            }
+                // Register events to monitor
+                m_monitorEvents = events;
 
-            // Spawn the monitor socket endpoint
-            try
-            {
-                m_monitorSocket.Bind(addr);
-            }
-            catch (NetMQException)
-            {
-                StopMonitor();
-                throw;
+                m_monitorSocket = Ctx.CreateSocket(ZmqSocketType.Pair);
+
+                // Never block context termination on pending event messages
+                const int linger = 0;
+
+                try
+                {
+                    m_monitorSocket.SetSocketOption(ZmqSocketOption.Linger, linger);
+                }
+                catch (NetMQException)
+                {
+                    StopMonitor();
+                    throw;
+                }
+
+                // Spawn the monitor socket endpoint
+                try
+                {
+                    m_monitorSocket.Bind(addr);
+                }
+                catch (NetMQException)
+                {
+                    StopMonitor();
+                    throw;
+                }
             }
         }
 
@@ -1820,10 +1827,13 @@ namespace NetMQ.Core
 
         private void MonitorEvent(MonitorEvent monitorEvent)
         {
-            if (m_monitorSocket == null)
-                return;
+            lock (m_monitorSync)
+            {
+                if (m_monitorSocket == null)
+                    return;
 
-            monitorEvent.Write(m_monitorSocket);
+                monitorEvent.Write(m_monitorSocket);
+            }
         }
 
         #endregion
@@ -1833,11 +1843,14 @@ namespace NetMQ.Core
         /// </summary>
         private void StopMonitor()
         {
-            if (m_monitorSocket != null)
+            lock (m_monitorSync)
             {
-                m_monitorSocket.Close();
-                m_monitorSocket = null;
-                m_monitorEvents = 0;
+                if (m_monitorSocket != null)
+                {
+                    m_monitorSocket.Close();
+                    m_monitorSocket = null;
+                    m_monitorEvents = 0;
+                }
             }
         }
 
