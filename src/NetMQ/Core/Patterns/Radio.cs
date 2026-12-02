@@ -137,6 +137,10 @@ namespace NetMQ.Core.Patterns
             {
                 if (msg.HasCommand)
                 {
+                    // An empty command has no name length to read (it threw on the I/O thread and ended the process)
+                    if (msg.Size < 1)
+                        return base.PushMsg(ref msg);
+
                     byte commandNameSize = msg[0];
 
                     if (msg.Size < commandNameSize + 1)
@@ -163,6 +167,11 @@ namespace NetMQ.Core.Patterns
                     }
                     // If it is not a JOIN or LEAVE just push the message
                     else
+                        return base.PushMsg(ref msg);
+
+                    // A group longer than a message can carry is ignored, like any other malformed command (setting it
+                    // threw on the I/O thread and ended the process)
+                    if (group.Length > Msg.MaxGroupLength)
                         return base.PushMsg(ref msg);
 
                     //  Set the group
