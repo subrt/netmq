@@ -189,6 +189,7 @@ namespace NetMQ
         /// <exception cref="ObjectDisposedException">thrown if the socket was already disposed</exception>
         /// <exception cref="ProtocolNotSupportedException"><paramref name="address"/> uses a protocol other than TCP.</exception>
         /// <exception cref="TerminatingException">The socket has been stopped.</exception>
+        /// <exception cref="InvalidException">a CURVE client without a usable server key (<see cref="SocketOptions.CurveServerKey"/>).</exception>
         /// <exception cref="AddressAlreadyInUseException">The specified address is already in use.</exception>
         /// <exception cref="NetMQException">No IO thread was found, or the protocol's listener errored during
         /// initialisation.</exception>

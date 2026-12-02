@@ -90,6 +90,7 @@ namespace NetMQ.Tests
             using var noKey = new DealerSocket();
             noKey.Options.CurveCertificate = new NetMQCertificate();
             Assert.Throws<InvalidException>(() => noKey.Connect("tcp://127.0.0.1:5555"));
+            Assert.Throws<InvalidException>(() => noKey.Connect("ipc://curve-server-key-check")); // ipc runs a handshake too
 
             using var smallOrder = new DealerSocket();
             smallOrder.Options.CurveCertificate = new NetMQCertificate();

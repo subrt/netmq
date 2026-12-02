@@ -44,7 +44,8 @@ namespace NetMQ.Tests
             Assert.Equal("alive", router.ReceiveFrameString());
         }
 
-        // The bound refuses only what no array can hold: frames with an 8-byte length still arrive whole.
+        // A frame with an 8-byte length still arrives whole (300 bytes here: a bound grossly too strict, refusing every
+        // such length, fails this; one a few bytes too strict near 2 GB would not).
         [Fact]
         public void AFrameWithAnEightByteLength_Arrives()
         {

@@ -105,8 +105,10 @@ namespace NetMQ.Tests
                 using var radio = listener.AcceptTcpClient();
                 var bytes = new List<byte>(Greeting());
                 bytes.AddRange(Ready("RADIO"));
-                bytes.AddRange(new byte[] { 0x04, 7, 4, (byte)'P', (byte)'I', (byte)'N', (byte)'G', 0, 0 }); // PING, TTL 0
+                var ping = new byte[] { 0x04, 7, 4, (byte)'P', (byte)'I', (byte)'N', (byte)'G', 0, 0 }; // PING, TTL 0
+                bytes.AddRange(ping); // before a group
                 bytes.AddRange(new byte[] { 0x01, 1, (byte)'g' }); // the group (MORE)
+                bytes.AddRange(ping); // between a group and its body
                 bytes.AddRange(new byte[] { 0x00, 5 });
                 bytes.AddRange(Encoding.ASCII.GetBytes("after"));
                 radio.Client.Send(bytes.ToArray());
@@ -118,6 +120,42 @@ namespace NetMQ.Tests
             finally
             {
                 listener.Stop();
+            }
+        }
+
+        // The overlong-group check refuses only what Msg.Group cannot hold: a JOIN of 255 characters is taken.
+        [Fact]
+        public void ARadioTakesAJoinOf255Characters()
+        {
+            using var radio = new RadioSocket();
+            int port = radio.BindRandomPort("tcp://127.0.0.1");
+
+            using var peer = new TcpClient(AddressFamily.InterNetwork);
+            peer.Connect(IPAddress.Loopback, port);
+            var group = new string('g', 255);
+            var bytes = new List<byte>(Greeting());
+            bytes.AddRange(Ready("DISH"));
+            bytes.AddRange(LongCommand("JOIN", group));
+            peer.Client.Send(bytes.ToArray());
+
+            // The radio sends the peer a message of that group once it has taken the JOIN.
+            peer.Client.ReceiveTimeout = 100;
+            var received = new List<byte>();
+            var buffer = new byte[4096];
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (Encoding.ASCII.GetString(received.ToArray()).IndexOf("inside", StringComparison.Ordinal) < 0)
+            {
+                Assert.True(DateTime.UtcNow < deadline, "the radio sent nothing to the group of 255 characters");
+                radio.Send(group, "inside");
+                try
+                {
+                    int read = peer.Client.Receive(buffer);
+                    for (int i = 0; i < read; i++)
+                        received.Add(buffer[i]);
+                }
+                catch (SocketException e) when (e.SocketErrorCode == SocketError.TimedOut)
+                {
+                }
             }
         }
 
