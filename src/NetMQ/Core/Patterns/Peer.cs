@@ -128,16 +128,18 @@ namespace NetMQ.Core.Patterns
         {
             Assumes.NotNull(pipe);
 
-            uint routingId = m_nextPeerId;
-                        
+            // The next value of the counter not in use (once the counter has wrapped, a connection that outlived 2^32
+            // others still holds its value; adding it again threw)
+            uint routingId = m_nextPeerId++;
+            while (m_outpipes.ContainsKey(routingId))
+                routingId = m_nextPeerId++;
+
             pipe.RoutingId = routingId;
             m_outpipes.Add(routingId, new Outpipe(pipe, true));
             m_fairQueueing.Attach(pipe);
             
             // As this exposed to the user we make a copy to avoid an issue
-            m_options.LastPeerRoutingId = BitConverter.GetBytes(m_nextPeerId);
-            
-            m_nextPeerId++;
+            m_options.LastPeerRoutingId = BitConverter.GetBytes(routingId);
         }      
 
         /// <summary>
