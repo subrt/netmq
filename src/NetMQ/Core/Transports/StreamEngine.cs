@@ -1002,8 +1002,9 @@ namespace NetMQ.Core.Transports
             if (m_mechanism is null)
                 CancelHandshakeTimer();
 
-            // A ZMTP 1.0 or 2.0 peer has no security handshake (only a NULL-mechanism socket accepts one): its handshake
-            // is complete here. Its routing id travels as its first message, which the engine does not read.
+            // A ZMTP 1.0 or 2.0 peer has no security handshake: once accepted (only by a socket without a mechanism:
+            // #1036), its handshake is complete here, unauthenticated. Bytes that do not start like a ZMTP 3 greeting
+            // count as such a peer. Its routing id travels as its first message, which the engine does not read.
             if (m_mechanism is null && !m_options.RawSocket && !m_handshakeCompleted)
             {
                 m_handshakeCompleted = true;

@@ -291,8 +291,11 @@ namespace NetMQ.Tests
             Assert.Empty(events.Succeeded);
         }
 
-        [Fact]
-        public void ARoutingIdLongerThan255Bytes_FailsTheHandshake()
+        [Theory]
+        [InlineData(255, true)]
+        [InlineData(256, false)]
+        [InlineData(300, false)]
+        public void ARoutingIdLongerThan255Bytes_FailsTheHandshake(int length, bool succeeds)
         {
             // A ROUTER routed such a peer under an id no monitor event could carry; Options.Identity refuses one on a sender.
             using var server = new RouterSocket();
@@ -307,10 +310,64 @@ namespace NetMQ.Tests
             greeting[10] = 3; // ZMTP 3.0
             System.Text.Encoding.ASCII.GetBytes("NULL").CopyTo(greeting, 12);
             tcp.Client.Send(greeting);
-            tcp.Client.Send(ReadyCommand("DEALER", new byte[300]));
+            var routingId = new byte[length];
+            routingId[0] = 1;
+            tcp.Client.Send(ReadyCommand("DEALER", routingId));
+
+            if (succeeds)
+            {
+                Assert.True(events.Succeeded.TryTake(out var succeeded, TimeSpan.FromSeconds(5)));
+                Assert.Equal(routingId, succeeded!.RoutingId);
+                Assert.Empty(events.Failed);
+            }
+            else
+            {
+                Assert.True(events.Failed.TryTake(out var failed, TimeSpan.FromSeconds(5)));
+                Assert.Equal(ErrorCode.ProtocolNotSupported, failed!.ErrorCode);
+                Assert.Empty(events.Succeeded);
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void APeerThatClosesDuringTheCurveHandshake_EndsAsConnectionReset(bool afterAPartHello)
+        {
+            // After the greeting the engine is active and the CURVE commands are read as input: a link that drops
+            // there is the connection's own end, not a refusal (a client whose link drops while it connects).
+            var serverKeys = new NetMQCertificate();
+            using var server = new RouterSocket();
+            server.Options.CurveServer = true;
+            server.Options.CurveCertificate = serverKeys;
+            using var events = new HandshakeEvents(server);
+            int port = server.BindRandomPort("tcp://127.0.0.1");
+
+            string clientAddress;
+            using (var tcp = new TcpClient(AddressFamily.InterNetwork))
+            {
+                tcp.Connect(IPAddress.Loopback, port);
+                clientAddress = tcp.Client.LocalEndPoint!.ToString()!;
+                var greeting = new byte[64];
+                greeting[0] = 0xff;
+                greeting[9] = 0x7f;
+                greeting[10] = 3; // ZMTP 3.0
+                System.Text.Encoding.ASCII.GetBytes("CURVE").CopyTo(greeting, 12);
+                tcp.Client.Send(greeting);
+                if (afterAPartHello)
+                    tcp.Client.Send(new byte[] { 0x04, 200, 5, (byte)'H', (byte)'E' });
+                var reply = new byte[64];
+                int read = 0;
+                while (read < 64)
+                {
+                    int n = tcp.Client.Receive(reply, read, 64 - read, SocketFlags.None);
+                    Assert.True(n > 0);
+                    read += n;
+                }
+            }
 
             Assert.True(events.Failed.TryTake(out var failed, TimeSpan.FromSeconds(5)));
-            Assert.Equal(ErrorCode.ProtocolNotSupported, failed!.ErrorCode);
+            Assert.Equal(clientAddress, failed!.RemoteAddress);
+            Assert.Equal(ErrorCode.ConnectionReset, failed.ErrorCode);
             Assert.Empty(events.Succeeded);
         }
 
