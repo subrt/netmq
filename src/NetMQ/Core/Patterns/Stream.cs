@@ -351,12 +351,16 @@ namespace NetMQ.Core.Patterns
 
         private void IdentifyPeer(Pipe pipe)
         {
-            // Always assign identity for raw-socket
-            var identity = new byte[5];
-
-            byte[] result = BitConverter.GetBytes(m_nextPeerId++);
-
-            Buffer.BlockCopy(result, 0, identity, 1, 4);
+            // Always assign identity for raw-socket: the next value of the counter not in use (once the counter has
+            // wrapped, a connection that outlived 2^32 others still holds its value; adding it again threw)
+            byte[] identity;
+            do
+            {
+                identity = new byte[5];
+                byte[] result = BitConverter.GetBytes(m_nextPeerId++);
+                Buffer.BlockCopy(result, 0, identity, 1, 4);
+            }
+            while (m_outpipes.ContainsKey(identity));
 
             m_options.Identity = identity;
 

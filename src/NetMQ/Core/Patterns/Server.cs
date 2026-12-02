@@ -68,9 +68,11 @@ namespace NetMQ.Core.Patterns
         /// <param name="icanhasall">not used</param>
         protected override void XAttachPipe(Pipe pipe, bool icanhasall)
         {
+            //  Never use Routing ID zero, nor one in use (once the counter has wrapped, a connection that outlived 2^32
+            //  others still holds its value; adding it again threw)
             uint routingId = m_nextRoutingId++;
-            if (routingId == 0)
-                routingId = m_nextRoutingId++; //  Never use Routing ID zero
+            while (routingId == 0 || m_outpipes.ContainsKey(routingId))
+                routingId = m_nextRoutingId++;
 
             pipe.RoutingId = routingId;
             //  Add the record into output pipes lookup table
