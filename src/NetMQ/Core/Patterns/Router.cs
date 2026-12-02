@@ -523,9 +523,7 @@ namespace NetMQ.Core.Patterns
             if (m_options.RawSocket)
             {
                 // Always assign identity for raw-socket
-                identity = new byte[5];
-                byte[] result = BitConverter.GetBytes(m_nextPeerId++);
-                Buffer.BlockCopy(result, 0, identity, 1, 4);
+                identity = GenerateIdentity();
             }
             else
             {
@@ -542,11 +540,7 @@ namespace NetMQ.Core.Patterns
                 if (msg.Size == 0)
                 {
                     // Fall back on the auto-generation
-                    identity = new byte[5];
-
-                    byte[] result = BitConverter.GetBytes(m_nextPeerId++);
-
-                    Buffer.BlockCopy(result, 0, identity, 1, 4);
+                    identity = GenerateIdentity();
 
                     msg.Close();
                 }
@@ -568,9 +562,7 @@ namespace NetMQ.Core.Patterns
                             //  We will allow the new connection to take over this
                             //  identity. Temporarily assign a new identity to the
                             //  existing pipe so we can terminate it asynchronously.
-                            var newIdentity = new byte[5];
-                            byte[] result = BitConverter.GetBytes(m_nextPeerId++);
-                            Buffer.BlockCopy(result, 0, newIdentity, 1, 4);
+                            var newIdentity = GenerateIdentity();
                             existPipe.Pipe.Identity = newIdentity;
                             m_outpipes.Add(newIdentity, existPipe);
 
@@ -593,6 +585,23 @@ namespace NetMQ.Core.Patterns
             m_outpipes.Add(identity, outpipe);
 
             return true;
+        }
+
+        /// <summary>
+        /// A routing id for a peer that has none: a zero byte and the next value of a counter that starts at random,
+        /// skipping any id in use. A peer may announce such an id as its own, and adding a second pipe under it threw
+        /// on the socket's thread.
+        /// </summary>
+        private byte[] GenerateIdentity()
+        {
+            while (true)
+            {
+                var identity = new byte[5];
+                byte[] result = BitConverter.GetBytes(m_nextPeerId++);
+                Buffer.BlockCopy(result, 0, identity, 1, 4);
+                if (!m_outpipes.ContainsKey(identity))
+                    return identity;
+            }
         }
     }
 }
