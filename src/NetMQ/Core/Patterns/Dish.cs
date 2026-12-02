@@ -193,6 +193,11 @@ namespace NetMQ.Core.Patterns
 
             public override PushMsgResult PushMsg(ref Msg msg)
             {
+                // A command (a heartbeat's PING or PONG) is neither a group nor a body: the base session ignores it. Taken
+                // as a group it failed the connection at every heartbeat.
+                if (msg.HasCommand)
+                    return base.PushMsg(ref msg);
+
                 switch (m_state)
                 {
                     case State.Group:
