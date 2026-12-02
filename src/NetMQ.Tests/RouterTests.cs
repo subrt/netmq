@@ -217,6 +217,17 @@ namespace NetMQ.Tests
                 router.ReceiveFrameBytes();
                 Assert.Null(router.LastPeerAddress);
                 router.ReceiveFrameString();
+
+                // The same after a poll (the prefetch path a NetMQPoller takes), following a TCP peer's message.
+                tcpDealer.SendFrame("Hello");
+                router.ReceiveFrameBytes();
+                Assert.NotNull(router.LastPeerAddress);
+                router.ReceiveFrameString();
+                inprocDealer.SendFrame("Hello");
+                Assert.True(SpinWait.SpinUntil(() => router.HasIn, TimeSpan.FromSeconds(5)));
+                router.ReceiveFrameBytes();
+                Assert.Null(router.LastPeerAddress);
+                router.ReceiveFrameString();
             }
         }
 
