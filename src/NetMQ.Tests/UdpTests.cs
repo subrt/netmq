@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
@@ -95,6 +95,74 @@ namespace NetMQ.Tests
             Assert.True(received, "Should receive UDP message");
             Assert.Equal("test", group);
             Assert.Equal("Hello UDP", message);
+        }
+
+        // A datagram the DISH session refuses (a single frame: no group; a body with more frames after it) or that is
+        // malformed: the engine took a refusal for a full pipe and stopped receiving, and nothing would wake it; a malformed
+        // one was pushed in part; a refused body left the session waiting for a body.
+        [Fact]
+        public void ADishSkipsADatagramItCannotTake()
+        {
+            using var dish = new DishSocket();
+            using var radio = new RadioSocket();
+            dish.Join("g");
+
+            int port = 15560;
+            dish.Bind($"udp://*:{port}");
+            Thread.Sleep(200); // the bind completes on the I/O thread: datagrams sent before it are lost
+
+            using (var stranger = new UdpClient())
+            {
+                var dishEndPoint = new IPEndPoint(IPAddress.Loopback, port);
+                stranger.Send(new byte[] { 1, 0, 1, (byte)'x' }, 4, dishEndPoint); // one frame: no group
+                stranger.Send(new byte[] { 2, 0, 1, (byte)'g', 0, 9, (byte)'x' }, 7, dishEndPoint); // the body overruns
+                stranger.Send(new byte[] { 3, 0, 1, (byte)'g', 0, 1, (byte)'y', 0, 1, (byte)'z' }, 10, dishEndPoint); // a body with more after it
+            }
+
+            radio.Connect($"udp://127.0.0.1:{port}");
+            AssertReceivesEventually(dish, radio, "g", "after");
+        }
+
+        // A DISH whose pipe filled on a message's body resumed the datagram from its group frame, which it then refused:
+        // it stopped receiving for good.
+        [Fact]
+        public void ADishThatFellBehind_ResumesWhereItStopped()
+        {
+            using var dish = new DishSocket();
+            using var radio = new RadioSocket();
+            dish.Options.ReceiveHighWatermark = 1;
+            dish.Join("g");
+
+            int port = 15561;
+            dish.Bind($"udp://*:{port}");
+            radio.Connect($"udp://127.0.0.1:{port}");
+            Thread.Sleep(200);
+
+            for (int i = 0; i < 50; i++)
+                radio.Send("g", "burst " + i);
+            Thread.Sleep(500);
+            while (dish.TryReceiveString(TimeSpan.FromMilliseconds(100), out _, out _))
+            {
+            }
+
+            AssertReceivesEventually(dish, radio, "g", "after");
+        }
+
+        private static void AssertReceivesEventually(DishSocket dish, RadioSocket radio, string group, string text)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (true)
+            {
+                radio.Send(group, text);
+                if (dish.TryReceiveString(TimeSpan.FromMilliseconds(100), out var receivedGroup, out var received)
+                    && received == text)
+                {
+                    Assert.Equal(group, receivedGroup);
+                    return;
+                }
+
+                Assert.True(DateTime.UtcNow < deadline, "the dish received nothing more");
+            }
         }
 
         [Fact]

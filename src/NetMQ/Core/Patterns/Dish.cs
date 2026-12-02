@@ -218,9 +218,13 @@ namespace NetMQ.Core.Patterns
                         //  Set the message group
                         msg.Group = m_group;
                         
-                        //  Thread safe socket doesn't support multipart messages
+                        //  Thread safe socket doesn't support multipart messages; the next frame starts a message again
+                        //  (over UDP the engine goes on with the next datagram)
                         if (msg.HasMore)
+                        {
+                            m_state = State.Group;
                             return PushMsgResult.Error;
+                        }
 
                         //  Push message to dish socket
                         var result = base.PushMsg(ref msg);
