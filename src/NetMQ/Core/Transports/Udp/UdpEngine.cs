@@ -349,8 +349,8 @@ namespace NetMQ.Core.Transports.Udp
 
                         if (!PushDatagram(datagram, 0))
                         {
+                            // PushDatagram recorded the frame to resume from
                             m_pendingDatagram = datagram;
-                            m_pendingFrameIndex = 0;
                             m_receiveState = ReceiveState.Stuck;
                             m_session.Flush();
                             return;
@@ -387,6 +387,19 @@ namespace NetMQ.Core.Transports.Udp
             if (numFrames == 0)
                 return true;
 
+            // A malformed datagram is skipped whole: pushed in part, it would leave the session between a message's
+            // frames (a DISH between a group and its body).
+            int end = 1;
+            for (int i = 0; i < numFrames; i++)
+            {
+                if (end + 2 > datagram.Length)
+                    return true;
+
+                end += 2 + ((datagram[end] << 8) | datagram[end + 1]);
+                if (end > datagram.Length)
+                    return true;
+            }
+
             int offset = 1;
 
             // Skip frames that were already pushed
@@ -419,6 +432,14 @@ namespace NetMQ.Core.Transports.Udp
                     msg.SetFlags(MsgFlags.More);
 
                 var result = m_session.PushMsg(ref msg);
+                if (result == PushMsgResult.Error)
+                {
+                    // The session refused it (a DISH: a frame out of its group/body order): drop the rest of the
+                    // datagram and go on. Taken as a full pipe, it stopped the engine for good: nothing would wake it.
+                    msg.Close();
+                    return true;
+                }
+
                 if (result != PushMsgResult.Ok)
                 {
                     msg.Close();
