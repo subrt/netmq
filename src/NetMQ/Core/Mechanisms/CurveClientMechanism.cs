@@ -108,6 +108,11 @@ namespace NetMQ.Core.Mechanisms
 
         PullMsgResult ProduceHello(ref Msg msg)
         {
+            // A configured server key of small order (the all-zero default too, when CurveServerKey was never set) would
+            // put the HELLO and WELCOME boxes under a key everyone knows: any server could answer as this one
+            if (HasSmallOrder(m_serverKey))
+                return PullMsgResult.Error;
+
             msg.InitPool(200);
 
             Span<byte> helloNonce = stackalloc byte[Curve25519XSalsa20Poly1305.NonceLength];
