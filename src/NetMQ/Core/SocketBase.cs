@@ -536,6 +536,7 @@ namespace NetMQ.Core
         /// <exception cref="NetMQException">No IO thread was found, or the protocol's listener encountered an
         /// error during initialisation.</exception>
         /// <exception cref="ProtocolNotSupportedException">the specified protocol is not supported</exception>
+        /// <exception cref="InvalidException">a CURVE client (tcp or ipc) without a usable server key.</exception>
         /// <exception cref="ProtocolNotSupportedException">the socket type and protocol do not match</exception>
         /// <exception cref="TerminatingException">The socket has been stopped.</exception>
         /// <remarks>
@@ -558,6 +559,8 @@ namespace NetMQ.Core
                 DecodeAddress(addr, out string address, out string protocol);
 
                 CheckProtocol(protocol);
+
+                CheckCurveServerKey(protocol);
 
                 switch (protocol)
                 {
@@ -721,12 +724,28 @@ namespace NetMQ.Core
         }
 
         /// <summary>
+        /// A CURVE client needs its server's key, and one of small order (the all-zero default, when it was never set)
+        /// would put the handshake under a key everyone knows: the client refuses it (sends no HELLO), and the connection
+        /// would only stall. Checked where a connection runs a security handshake (tcp, ipc), whether the client binds
+        /// or connects; an inproc pipe runs none, and a CURVE server needs no server key.
+        /// </summary>
+        /// <exception cref="InvalidException">a CURVE client without a usable server key.</exception>
+        private void CheckCurveServerKey(string protocol)
+        {
+            if ((protocol == Address.TcpProtocol || protocol == Address.IpcProtocol)
+                && m_options.Mechanism == MechanismType.Curve && !m_options.AsServer
+                && Mechanisms.CurveMechanismBase.HasSmallOrder(m_options.CurveServerKey))
+                throw new InvalidException("A CURVE client needs the server's public key (CurveServerKey), and not one of small order.");
+        }
+
+        /// <summary>
         /// Connect this socket to the given address.
         /// </summary>
         /// <param name="addr">a string denoting the endpoint to connect to</param>
         /// <exception cref="AddressAlreadyInUseException">The specified address is already in use.</exception>
         /// <exception cref="NetMQException">No IO thread was found.</exception>
         /// <exception cref="ProtocolNotSupportedException">the specified protocol is not supported</exception>
+        /// <exception cref="InvalidException">a CURVE client (tcp or ipc) without a usable server key.</exception>
         /// <exception cref="ProtocolNotSupportedException">the socket type and protocol do not match</exception>
         /// <exception cref="TerminatingException">The socket has been stopped.</exception>
         /// <remarks>
@@ -745,16 +764,11 @@ namespace NetMQ.Core
                 // Process pending commands, if any.
                 ProcessCommands(0, false);
 
-                // A CURVE client needs its server's key, and one of small order (the all-zero default, when it was never
-                // set) would put the handshake under a key everyone knows: the client refuses it (sends no HELLO), and a
-                // connection would only stall
-                if (m_options.Mechanism == MechanismType.Curve && !m_options.AsServer
-                    && Mechanisms.CurveMechanismBase.HasSmallOrder(m_options.CurveServerKey))
-                    throw new InvalidException("A CURVE client needs the server's public key (CurveServerKey), and not one of small order.");
-
                 DecodeAddress(addr, out string address, out string protocol);
 
                 CheckProtocol(protocol);
+
+                CheckCurveServerKey(protocol);
 
                 if (protocol == Address.InProcProtocol)
                 {

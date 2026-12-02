@@ -173,6 +173,7 @@ namespace NetMQ
         /// <param name="address">a string representing the address to bind this socket to</param>
         /// <exception cref="ObjectDisposedException">thrown if the socket was already disposed</exception>
         /// <exception cref="TerminatingException">The socket has been stopped.</exception>
+        /// <exception cref="InvalidException">a CURVE client (tcp or ipc) without a usable server key (<see cref="SocketOptions.CurveServerKey"/>).</exception>
         /// <exception cref="AddressAlreadyInUseException">The specified address is already in use.</exception>
         /// <exception cref="NetMQException">No IO thread was found, or the protocol's listener encountered an
         /// error during initialisation.</exception>
@@ -204,6 +205,7 @@ namespace NetMQ
         /// <param name="address">a string denoting the address to connect this socket to</param>
         /// <exception cref="ObjectDisposedException">thrown if the socket was already disposed</exception>
         /// <exception cref="TerminatingException">The socket has been stopped.</exception>
+        /// <exception cref="InvalidException">a CURVE client (tcp or ipc) without a usable server key (<see cref="SocketOptions.CurveServerKey"/>).</exception>
         /// <exception cref="NetMQException">No IO thread was found.</exception>
         /// <exception cref="AddressAlreadyInUseException">The specified address is already in use.</exception>
         public void Connect(string address)
