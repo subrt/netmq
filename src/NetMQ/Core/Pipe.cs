@@ -254,6 +254,27 @@ namespace NetMQ.Core
         /// </summary>
         public uint RoutingId { get; set; }
 
+        private volatile string? m_peerAddress;
+
+        /// <summary>
+        /// The address of the connection this pipe carries ("address:port"), on the socket's end of a session's pipe;
+        /// null for a transport without one. The session sets it on each connection it attaches, from its I/O thread.
+        /// </summary>
+        public string? PeerAddress
+        {
+            get => m_peerAddress;
+            set => m_peerAddress = value;
+        }
+
+        /// <summary>
+        /// Set the <see cref="PeerAddress"/> of the other end of this pipe.
+        /// </summary>
+        internal void SetPeersPeerAddress(string? address)
+        {
+            if (m_peer != null)
+                m_peer.PeerAddress = address;
+        }
+
         /// <summary>
         /// Checks if there is at least one message to read in the pipe.
         /// </summary>

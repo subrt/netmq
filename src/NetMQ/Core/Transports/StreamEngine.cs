@@ -201,6 +201,11 @@ namespace NetMQ.Core.Transports
         // and whether its ZMTP handshake completed: monitor events report both.
         private readonly string? m_remoteAddress;
         private bool m_handshakeCompleted;
+
+        /// <summary>
+        /// The peer's address as its TCP connection shows it ("address:port"), or null if it could not be read.
+        /// </summary>
+        internal string? RemoteAddress => m_remoteAddress;
         private int m_heartbeatTimeout;
 
         public StreamEngine(AsyncSocket handle, Options options, string endpoint)

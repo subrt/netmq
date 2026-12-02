@@ -24,5 +24,25 @@ namespace NetMQ.Sockets
         internal RouterSocket(SocketBase socketHandle) : base(socketHandle)
         {
         }
+
+        /// <summary>
+        /// The address of the peer whose message this socket received last, as that message's connection shows it
+        /// ("address:port", e.g. "192.0.2.7:51234" or "[2001:db8::7]:51234"); null before the first message and for
+        /// a transport without addresses (inproc, ipc, pgm).
+        /// </summary>
+        /// <remarks>
+        /// It changes when the routing-id frame of the next message is received, and it is the connection that
+        /// delivered that message: a routing id does not tell it, since a peer chooses its own and, with
+        /// <see cref="SocketOptions.RouterHandover"/>, can take over one that another peer is using.
+        /// Read it on the thread that receives, like every other socket call.
+        /// </remarks>
+        public string? LastPeerAddress
+        {
+            get
+            {
+                SocketHandle.CheckDisposed();
+                return ((Core.Patterns.Router)SocketHandle).LastPeerAddress;
+            }
+        }
     }
 }

@@ -405,8 +405,16 @@ namespace NetMQ.Core
                     pipes[1].SetDisconnectMsg(m_options.DisconnectMsg);
                 }
 
+                // The socket's end of the pipe knows which connection it carries (a ROUTER tells its user).
+                pipes[1].PeerAddress = (engine as StreamEngine)?.RemoteAddress;
+
                 // Ask socket to plug into the remote end of the pipe.
                 SendBind(m_socket, pipes[1]);
+            }
+            else
+            {
+                // A connecting session keeps its pipe across reconnects: it now carries this connection.
+                m_pipe?.SetPeersPeerAddress((engine as StreamEngine)?.RemoteAddress);
             }
 
             // Plug in the engine.

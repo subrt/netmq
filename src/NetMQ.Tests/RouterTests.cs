@@ -1,5 +1,7 @@
 ﻿using System;
 using Xunit;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using NetMQ.Sockets;
@@ -150,6 +152,79 @@ namespace NetMQ.Tests
             var reply = dealer.ReceiveFrameString();
 
             Assert.Equal("World", reply);
+        }
+
+        [Fact]
+        public void LastPeerAddress_IsTheAddressOfTheConnectionThatDeliveredTheMessage()
+        {
+            using var router = new RouterSocket();
+            router.Options.RouterHandover = true;
+            int port = router.BindRandomPort("tcp://127.0.0.1");
+            Assert.Null(router.LastPeerAddress);
+
+            using var first = ConnectZmtp1Peer(port, "taken", "from the first");
+            Assert.Equal("taken", router.ReceiveFrameString());
+            Assert.Equal(first.Client.LocalEndPoint!.ToString(), router.LastPeerAddress);
+            Assert.Equal("from the first", router.ReceiveFrameString());
+
+            // A second connection takes the routing id over: its message is its own address's, not the first's.
+            using var second = ConnectZmtp1Peer(port, "taken", "from the second");
+            Assert.Equal("taken", router.ReceiveFrameString());
+            Assert.Equal(second.Client.LocalEndPoint!.ToString(), router.LastPeerAddress);
+            Assert.NotEqual(first.Client.LocalEndPoint!.ToString(), router.LastPeerAddress);
+            Assert.Equal("from the second", router.ReceiveFrameString());
+
+            // It is the message's connection, also when the socket was polled first (the message is then prefetched).
+            using var third = ConnectZmtp1Peer(port, "another", "from the third");
+            Assert.True(SpinWait.SpinUntil(() => router.HasIn, TimeSpan.FromSeconds(5)));
+            Assert.Equal("another", router.ReceiveFrameString());
+            Assert.Equal(third.Client.LocalEndPoint!.ToString(), router.LastPeerAddress);
+        }
+
+        [Fact]
+        public void LastPeerAddress_IsAZmtp3PeersAddress_AndNullOnInproc()
+        {
+            using (var router = new RouterSocket())
+            using (var dealer = new DealerSocket())
+            {
+                int port = router.BindRandomPort("tcp://127.0.0.1");
+                dealer.Options.Identity = Encoding.ASCII.GetBytes("zmtp3");
+                dealer.Connect($"tcp://127.0.0.1:{port}");
+                dealer.SendFrame("Hello");
+
+                Assert.Equal("zmtp3", router.ReceiveFrameString());
+                Assert.StartsWith("127.0.0.1:", router.LastPeerAddress);
+                Assert.Equal("Hello", router.ReceiveFrameString());
+            }
+
+            using (var router = new RouterSocket("inproc://last-peer-address"))
+            using (var dealer = new DealerSocket("inproc://last-peer-address"))
+            {
+                dealer.SendFrame("Hello");
+                router.ReceiveFrameBytes();
+                Assert.Null(router.LastPeerAddress);
+            }
+        }
+
+        // A ZMTP 1.0 peer: its routing id, then one message; a raw TCP client, so its own address is known.
+        private static TcpClient ConnectZmtp1Peer(int port, string routingId, string text)
+        {
+            var client = new TcpClient(AddressFamily.InterNetwork);
+            client.Connect(IPAddress.Loopback, port);
+            var stream = client.GetStream();
+            byte[] Frame(string text)
+            {
+                byte[] body = Encoding.ASCII.GetBytes(text);
+                var frame = new byte[body.Length + 2];
+                frame[0] = (byte)(body.Length + 1);
+                body.CopyTo(frame, 2);
+                return frame;
+            }
+            var identity = Frame(routingId);
+            stream.Write(identity, 0, identity.Length);
+            var message = Frame(text);
+            stream.Write(message, 0, message.Length);
+            return client;
         }
     }
 }
