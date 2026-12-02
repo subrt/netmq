@@ -29,7 +29,11 @@ namespace NetMQ.Core.Mechanisms
             m_secretKey = (byte[]) options.CurveSecretKey.Clone();
             m_cnClientKey = new byte[Curve25519XSalsa20Poly1305.KeyLength];
             m_cookieKey = new byte[Curve25519XSalsa20Poly1305.KeyLength];
-            Curve25519XSalsa20Poly1305.KeyPair(out m_cnSecretKey, out m_cnPublicKey);
+
+            // The short-term key pair is made once a HELLO has proved that the client knows the server's key
+            // (ProduceWelcome): made here, every connection that only sends a CURVE greeting cost a key generation.
+            m_cnSecretKey = new byte[Curve25519XSalsa20Poly1305.KeyLength];
+            m_cnPublicKey = new byte[Curve25519XSalsa20Poly1305.KeyLength];
         }
         
         public override void Dispose()
@@ -147,6 +151,8 @@ namespace NetMQ.Core.Mechanisms
 
         PullMsgResult ProduceWelcome(ref Msg msg)
         {
+            Curve25519XSalsa20Poly1305.KeyPair(out m_cnSecretKey, out m_cnPublicKey);
+
             Span<byte> cookieNonce = stackalloc byte[Curve25519XSalsa20Poly1305.NonceLength];
             Span<byte> cookiePlaintext = stackalloc byte[64];
             Span<byte> cookieCiphertext = stackalloc byte[64 + XSalsa20Poly1305.TagLength];
