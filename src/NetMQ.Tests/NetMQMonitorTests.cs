@@ -401,13 +401,13 @@ namespace NetMQ.Tests
             void Property(string name, byte[] value)
             {
                 body.WriteByte((byte)name.Length);
-                body.Write(System.Text.Encoding.ASCII.GetBytes(name));
-                body.Write(new[] { (byte)(value.Length >> 24), (byte)(value.Length >> 16), (byte)(value.Length >> 8), (byte)value.Length });
-                body.Write(value);
+                WriteAll(body, System.Text.Encoding.ASCII.GetBytes(name));
+                WriteAll(body, new[] { (byte)(value.Length >> 24), (byte)(value.Length >> 16), (byte)(value.Length >> 8), (byte)value.Length });
+                WriteAll(body, value);
             }
 
             body.WriteByte(5);
-            body.Write(System.Text.Encoding.ASCII.GetBytes("READY"));
+            WriteAll(body, System.Text.Encoding.ASCII.GetBytes("READY"));
             Property("Socket-Type", System.Text.Encoding.ASCII.GetBytes(socketType));
             Property("Identity", identity);
             var payload = body.ToArray();
@@ -416,9 +416,11 @@ namespace NetMQ.Tests
             frame.WriteByte(0x06); // a long command
             for (int shift = 56; shift >= 0; shift -= 8)
                 frame.WriteByte((byte)((long)payload.Length >> shift));
-            frame.Write(payload);
+            WriteAll(frame, payload);
             return frame.ToArray();
         }
+
+        private static void WriteAll(System.IO.Stream stream, byte[] bytes) => stream.Write(bytes, 0, bytes.Length);
 
         [Fact]
         public void APlaintextSubscriber_RaisesHandshakeSucceededWithoutARoutingId()
@@ -437,7 +439,7 @@ namespace NetMQ.Tests
         }
 
         [Fact]
-        public void EventsFromSeveralIOThreads_AllReachTheMonitor()
+        public async Task EventsFromSeveralIOThreads_AllReachTheMonitor()
         {
             // A socket's connections run on all of the context's I/O threads, and each raises its events from its own:
             // without a lock they wrote to the monitor's PAIR socket at the same time, which is not thread-safe.
@@ -469,7 +471,7 @@ namespace NetMQ.Tests
                     Thread.Sleep(50);
 
                 monitor.Stop();
-                Assert.True(task.Wait(TimeSpan.FromSeconds(5)));
+                Assert.Same(task, await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(5))));
                 Assert.Equal(connections, Volatile.Read(ref accepted));
                 Assert.Equal(connections, Volatile.Read(ref disconnected));
             }

@@ -5,6 +5,7 @@ using System.Text;
 using NetMQ.Core;
 using NetMQ.Core.Mechanisms;
 using NetMQ.Core.Transports;
+using NetMQ.Sockets;
 using Xunit;
 
 namespace NetMQ.Tests
@@ -95,17 +96,17 @@ namespace NetMQ.Tests
         {
             var serverKeys = new NetMQCertificate();
             var clientKeys = new NetMQCertificate();
-            var serverOptions = new Options { CurvePublicKey = serverKeys.PublicKey, CurveSecretKey = serverKeys.SecretKey };
+            var serverOptions = new Options { CurvePublicKey = serverKeys.PublicKey, CurveSecretKey = serverKeys.SecretKey! };
             var clientOptions = new Options
             {
                 CurvePublicKey = clientKeys.PublicKey,
-                CurveSecretKey = clientKeys.SecretKey,
+                CurveSecretKey = clientKeys.SecretKey!,
                 CurveServerKey = serverKeys.PublicKey,
             };
             var strangerOptions = new Options
             {
                 CurvePublicKey = clientKeys.PublicKey,
-                CurveSecretKey = clientKeys.SecretKey,
+                CurveSecretKey = clientKeys.SecretKey!,
                 CurveServerKey = new NetMQCertificate().PublicKey,
             };
 
@@ -176,7 +177,7 @@ namespace NetMQ.Tests
             // The HELLO is built by hand (NetMQ's own client refuses to box under such a key); a genuine C' with the
             // server's key is the control.
             var serverKeys = new NetMQCertificate();
-            var serverOptions = new Options { CurvePublicKey = serverKeys.PublicKey, CurveSecretKey = serverKeys.SecretKey };
+            var serverOptions = new Options { CurvePublicKey = serverKeys.PublicKey, CurveSecretKey = serverKeys.SecretKey! };
 
             var hello = Hello(new byte[32], new byte[32]);
             Assert.Equal(0, hello[80]); // C' = 0 on the wire
@@ -210,13 +211,35 @@ namespace NetMQ.Tests
         }
 
         [Fact]
+        public void ACurveClientWithoutAServerKey_IsRefusedAtConnect()
+        {
+            // Without CurveServerKey (its all-zero default) or with one of small order the client would send no HELLO and
+            // the connection would only stall: Connect says so instead.
+            using var noKey = new DealerSocket();
+            noKey.Options.CurveCertificate = new NetMQCertificate();
+            Assert.Throws<InvalidException>(() => noKey.Connect("tcp://127.0.0.1:5555"));
+
+            using var smallOrder = new DealerSocket();
+            smallOrder.Options.CurveCertificate = new NetMQCertificate();
+            var one = new byte[32];
+            one[0] = 1;
+            smallOrder.Options.CurveServerKey = one;
+            Assert.Throws<InvalidException>(() => smallOrder.Connect("tcp://127.0.0.1:5555"));
+
+            using var genuine = new DealerSocket();
+            genuine.Options.CurveCertificate = new NetMQCertificate();
+            genuine.Options.CurveServerKey = new NetMQCertificate().PublicKey;
+            genuine.Connect("tcp://127.0.0.1:5555"); // nothing listens: it just keeps trying
+        }
+
+        [Fact]
         public void CurveClient_WithAServerKeyOfSmallOrder_SendsNoHello()
         {
             var clientKeys = new NetMQCertificate();
             var client = new CurveClientMechanism(null!, new Options
             {
                 CurvePublicKey = clientKeys.PublicKey,
-                CurveSecretKey = clientKeys.SecretKey, // CurveServerKey left at its all-zero default
+                CurveSecretKey = clientKeys.SecretKey!, // CurveServerKey left at its all-zero default
             });
             var hello = new Msg();
             hello.InitEmpty();
@@ -233,7 +256,7 @@ namespace NetMQ.Tests
             var client = new CurveClientMechanism(null!, new Options
             {
                 CurvePublicKey = clientKeys.PublicKey,
-                CurveSecretKey = clientKeys.SecretKey,
+                CurveSecretKey = clientKeys.SecretKey!,
                 CurveServerKey = serverKeys.PublicKey,
             });
             var hello = new Msg();
@@ -245,7 +268,9 @@ namespace NetMQ.Tests
             {
                 var nonce = new byte[24];
                 System.Text.Encoding.ASCII.GetBytes("WELCOME-").CopyTo(nonce, 0);
-                new System.Random(3).NextBytes(nonce.AsSpan(8));
+                var random = new byte[16];
+                new System.Random(3).NextBytes(random);
+                random.CopyTo(nonce, 8);
                 var plaintext = new byte[128];
                 serverShortTermKey.CopyTo(plaintext, 0); // S', then a cookie the client does not read
                 var box = new byte[144];
@@ -268,7 +293,7 @@ namespace NetMQ.Tests
             var control = new CurveClientMechanism(null!, new Options
             {
                 CurvePublicKey = clientKeys.PublicKey,
-                CurveSecretKey = clientKeys.SecretKey,
+                CurveSecretKey = clientKeys.SecretKey!,
                 CurveServerKey = serverKeys.PublicKey,
             });
             hello.InitEmpty();
@@ -288,7 +313,7 @@ namespace NetMQ.Tests
             var clientKeys = new NetMQCertificate();
             var serverOptions = new Options
             {
-                CurvePublicKey = serverKeys.PublicKey, CurveSecretKey = serverKeys.SecretKey, SocketType = ZmqSocketType.Router,
+                CurvePublicKey = serverKeys.PublicKey, CurveSecretKey = serverKeys.SecretKey!, SocketType = ZmqSocketType.Router,
             };
 
             PushMsgResult Initiate(bool smallOrderKey)
@@ -296,7 +321,7 @@ namespace NetMQ.Tests
                 var client = new CurveClientMechanism(null!, new Options
                 {
                     CurvePublicKey = clientKeys.PublicKey,
-                    CurveSecretKey = clientKeys.SecretKey,
+                    CurveSecretKey = clientKeys.SecretKey!,
                     CurveServerKey = serverKeys.PublicKey,
                     SocketType = ZmqSocketType.Dealer,
                 });
@@ -355,7 +380,7 @@ namespace NetMQ.Tests
             var client = new CurveClientMechanism(null!, new Options
             {
                 CurvePublicKey = clientKeys.PublicKey,
-                CurveSecretKey = clientKeys.SecretKey,
+                CurveSecretKey = clientKeys.SecretKey!,
                 CurveServerKey = serverKeys.PublicKey,
             });
             if (helloSent)
@@ -372,19 +397,48 @@ namespace NetMQ.Tests
             ready.SetFlags(MsgFlags.Command);
             Assert.Equal(PushMsgResult.Error, client.ProcessHandshakeCommand(ref ready));
 
-            // A WELCOME before the HELLO is out of turn too.
-            var early = new CurveClientMechanism(null!, new Options
+            // A WELCOME before the HELLO is out of turn too — a valid one (boxed by the server's long-term key to the
+            // client's short-term key, which the client has from its construction), which the client would otherwise take;
+            // the same WELCOME after the HELLO is the control.
+            Assert.Equal(PushMsgResult.Error, WelcomeOutOfTurn(serverKeys, clientKeys, helloFirst: false));
+            Assert.Equal(PushMsgResult.Ok, WelcomeOutOfTurn(serverKeys, clientKeys, helloFirst: true));
+        }
+
+        private static PushMsgResult WelcomeOutOfTurn(NetMQCertificate serverKeys, NetMQCertificate clientKeys, bool helloFirst)
+        {
+            var client = new CurveClientMechanism(null!, new Options
             {
                 CurvePublicKey = clientKeys.PublicKey,
-                CurveSecretKey = clientKeys.SecretKey,
+                CurveSecretKey = clientKeys.SecretKey!,
                 CurveServerKey = serverKeys.PublicKey,
             });
+            if (helloFirst)
+            {
+                var hello = new Msg();
+                hello.InitEmpty();
+                Assert.Equal(PullMsgResult.Ok, client.NextHandshakeCommand(ref hello));
+            }
+
+            var clientShortTermKey = (byte[])typeof(CurveClientMechanism)
+                .GetField("m_cnPublicKey", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(client)!;
+            var nonce = new byte[24];
+            System.Text.Encoding.ASCII.GetBytes("WELCOME-").CopyTo(nonce, 0);
+            var random = new byte[16];
+            new System.Random(5).NextBytes(random);
+            random.CopyTo(nonce, 8);
+            var plaintext = new byte[128];
+            new NetMQCertificate().PublicKey.CopyTo(plaintext, 0); // S', then a cookie the client does not read
+            var box = new byte[144];
+            using (var welcomeBox = new NaCl.Curve25519XSalsa20Poly1305(serverKeys.SecretKey!, clientShortTermKey))
+                welcomeBox.Encrypt(box, plaintext, nonce);
             var welcome = new Msg();
             welcome.InitPool(168);
             welcome.Put(7);
             welcome.Put(System.Text.Encoding.ASCII, "WELCOME", 1);
+            random.CopyTo(welcome.Slice(8, 16));
+            box.CopyTo(welcome.Slice(24, 144));
             welcome.SetFlags(MsgFlags.Command);
-            Assert.Equal(PushMsgResult.Error, early.ProcessHandshakeCommand(ref welcome));
+            return client.ProcessHandshakeCommand(ref welcome);
         }
 
         private static void SetPrivateField(object instance, string fieldName, object value)

@@ -218,8 +218,10 @@ namespace NetMQ.Tests
                 Assert.Null(router.LastPeerAddress);
                 router.ReceiveFrameString();
 
-                // The same after a poll (the prefetch path a NetMQPoller takes), following a TCP peer's message.
+                // The same after a poll (the prefetch path a NetMQPoller takes), following a TCP peer's message that was
+                // prefetched too: a stale prefetched address would show here.
                 tcpDealer.SendFrame("Hello");
+                Assert.True(SpinWait.SpinUntil(() => router.HasIn, TimeSpan.FromSeconds(5)));
                 router.ReceiveFrameBytes();
                 Assert.NotNull(router.LastPeerAddress);
                 router.ReceiveFrameString();
@@ -235,7 +237,8 @@ namespace NetMQ.Tests
         public void LastPeerAddress_OfAConnectingRouter_IsItsConnections()
         {
             // A connecting socket's session makes its pipe before any connection (SocketBase.Connect): the address is
-            // set when a connection attaches to it, on each reconnect too.
+            // set when a connection attaches to it (SessionBase.ProcessAttach sets it again on every attach; a reconnect
+            // is not exercised here).
             using var router = new RouterSocket();
             using var dealer = new DealerSocket();
             dealer.Options.Identity = Encoding.ASCII.GetBytes("dealer");

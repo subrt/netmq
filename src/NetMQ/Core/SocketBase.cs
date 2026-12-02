@@ -745,6 +745,13 @@ namespace NetMQ.Core
                 // Process pending commands, if any.
                 ProcessCommands(0, false);
 
+                // A CURVE client needs its server's key, and one of small order (the all-zero default, when it was never
+                // set) would put the handshake under a key everyone knows: the client refuses it (sends no HELLO), and a
+                // connection would only stall
+                if (m_options.Mechanism == MechanismType.Curve && !m_options.AsServer
+                    && Mechanisms.CurveMechanismBase.HasSmallOrder(m_options.CurveServerKey))
+                    throw new InvalidException("A CURVE client needs the server's public key (CurveServerKey), and not one of small order.");
+
                 DecodeAddress(addr, out string address, out string protocol);
 
                 CheckProtocol(protocol);
