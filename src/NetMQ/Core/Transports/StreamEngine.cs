@@ -189,6 +189,11 @@ namespace NetMQ.Core.Transports
         private bool m_hasHeartbeatTimer;
         private bool m_hasTtlTimer;
         private bool m_hasTimeoutTimer;
+
+        // The peer's address, taken when the connection is handed over (the socket may be gone by the time it ends),
+        // and whether its ZMTP handshake completed: monitor events report both.
+        private readonly string? m_remoteAddress;
+        private bool m_handshakeCompleted;
         private int m_heartbeatTimeout;
 
         public StreamEngine(AsyncSocket handle, Options options, string endpoint)
@@ -201,6 +206,7 @@ namespace NetMQ.Core.Transports
             m_options = options;
             m_plugged = false;
             m_endpoint = endpoint;
+            m_remoteAddress = RemoteAddressOf(handle);
             m_actionsQueue = new Queue<StateMachineAction>();
             m_subscriptionRequired = false;
             
@@ -307,10 +313,27 @@ namespace NetMQ.Core.Transports
             m_session = null;
         }
 
-        private void Error()
+        private static string? RemoteAddressOf(AsyncSocket handle)
+        {
+            try
+            {
+                return handle.RemoteEndPoint?.ToString();
+            }
+            catch (Exception)
+            {
+                return null; // a connection reset before it was handed over has no remote end any more
+            }
+        }
+
+        // handshakeFailure: why the handshake failed, if it had not completed — the connection's own failure
+        // (ConnectionReset: closed, reset or a send/receive error), or a refusal
+        // (ProtocolNotSupported, the default: a bad greeting, a mechanism mismatch, a failed security handshake).
+        private void Error(ErrorCode handshakeFailure = ErrorCode.ProtocolNotSupported)
         {
             Debug.Assert(m_session != null);
             m_state = State.Error;
+            if (!m_handshakeCompleted && !m_options.RawSocket)
+                m_socket!.EventHandshakeFailed(m_endpoint, m_remoteAddress, handshakeFailure);
             m_socket!.EventDisconnected(m_endpoint, m_handle!);
             m_session!.Flush();
             m_session!.Detach(m_state != State.Handshaking && (m_mechanism is null || m_mechanism!.Status != MechanismStatus.Handshaking) );
@@ -497,7 +520,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesSent == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -537,7 +560,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesReceived == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -609,7 +632,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesSent == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -646,7 +669,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesReceived == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -711,7 +734,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesSent == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -772,7 +795,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesReceived == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -824,7 +847,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesSent == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -860,7 +883,7 @@ namespace NetMQ.Core.Transports
 
                             if (bytesReceived == -1)
                             {
-                                Error();
+                                Error(ErrorCode.ConnectionReset);
                             }
                             else
                             {
@@ -927,6 +950,16 @@ namespace NetMQ.Core.Transports
             // Switch into the normal message flow.
             m_state = State.Active;
 
+            // A ZMTP 1.0 or 2.0 peer has no security handshake: once accepted, its handshake is complete here, and no
+            // mechanism has authenticated it (a socket with one should refuse it: #1036). Bytes that do not start like
+            // a ZMTP 3 greeting count as such a peer. Its routing id travels as its first message, which the engine
+            // does not read.
+            if (m_mechanism is null && !m_options.RawSocket && !m_handshakeCompleted)
+            {
+                m_handshakeCompleted = true;
+                m_socket?.EventHandshakeSucceeded(m_endpoint, m_remoteAddress, null);
+            }
+
             m_outsize = 0;
 
             m_sendingState = SendState.Active;
@@ -950,7 +983,7 @@ namespace NetMQ.Core.Transports
             if (m_insize == -1)
             {
                 m_insize = 0;
-                Error();
+                Error(ErrorCode.ConnectionReset);
                 return; 
             }
             
@@ -1183,6 +1216,9 @@ namespace NetMQ.Core.Transports
 #nullable enable
         void MechanismReady ()
         {
+            m_handshakeCompleted = true;
+            m_socket?.EventHandshakeSucceeded(m_endpoint, m_remoteAddress, m_options.RecvIdentity ? m_mechanism!.PeerIdentity : null);
+
             if (m_options.HeartbeatInterval > 0)
             {
                 m_ioObject!.AddTimer(m_options.HeartbeatInterval, HeartbeatIntervalTimerId);

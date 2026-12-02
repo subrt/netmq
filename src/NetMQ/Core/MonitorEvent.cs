@@ -10,6 +10,7 @@ namespace NetMQ.Core
     {
         private const int ValueInteger = 1;
         private const int ValueChannel = 2;
+        private const int ValuePeer = 3;
 
         private readonly SocketEvents m_monitorEvent;
         private readonly string m_addr;
@@ -41,6 +42,11 @@ namespace NetMQ.Core
         {
         }
 
+        public MonitorEvent(SocketEvents monitorEvent, string addr, MonitorPeer arg)
+            : this(monitorEvent, addr, (object)arg)
+        {
+        }
+
         private MonitorEvent(SocketEvents monitorEvent, string addr, object? arg)
         {
             m_monitorEvent = monitorEvent;
@@ -51,6 +57,8 @@ namespace NetMQ.Core
                 m_flag = ValueInteger;
             else if (arg is AsyncSocket)
                 m_flag = ValueChannel;
+            else if (arg is MonitorPeer)
+                m_flag = ValuePeer;
             else
                 m_flag = 0;
         }
@@ -69,6 +77,8 @@ namespace NetMQ.Core
                 size += 4;
             else if (m_flag == ValueChannel)
                 size += s_sizeOfIntPtr;
+            else if (m_flag == ValuePeer)
+                size += ((MonitorPeer)m_arg!).Size;
 
             int pos = 0;
 
@@ -101,6 +111,10 @@ namespace NetMQ.Core
                     buffer.PutInteger(Endianness.Little, GCHandle.ToIntPtr(handle).ToInt32(), pos);
                 else
                     buffer.PutLong(Endianness.Little, GCHandle.ToIntPtr(handle).ToInt64(), pos);
+            }
+            else if (m_flag == ValuePeer)
+            {
+                ((MonitorPeer)m_arg!).Write(buffer, pos);
             }
 
             var msg = new Msg();
@@ -152,6 +166,10 @@ namespace NetMQ.Core
                 handle.Free();
 
                 arg = socket;
+            }
+            else if (flag == ValuePeer)
+            {
+                arg = MonitorPeer.Read(data, pos);
             }
 
             return new MonitorEvent(@event, addr, arg);
