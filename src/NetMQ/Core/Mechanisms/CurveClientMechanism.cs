@@ -108,6 +108,11 @@ namespace NetMQ.Core.Mechanisms
 
         PullMsgResult ProduceHello(ref Msg msg)
         {
+            // A configured server key of small order (the all-zero default too, when CurveServerKey was never set) would
+            // put the HELLO and WELCOME boxes under a key everyone knows: any server could answer as this one
+            if (HasSmallOrder(m_serverKey))
+                return PullMsgResult.Error;
+
             msg.InitPool(200);
 
             Span<byte> helloNonce = stackalloc byte[Curve25519XSalsa20Poly1305.NonceLength];
@@ -158,6 +163,10 @@ namespace NetMQ.Core.Mechanisms
             using var box = new Curve25519XSalsa20Poly1305(m_cnSecretKey, m_serverKey);
             bool isDecrypted = box.TryDecrypt(welcomePlaintext, welcomeBox, welcomeNonce);
             if (!isDecrypted)
+                return PushMsgResult.Error;
+
+            // The server's short-term key: one of small order would make the session box's key one everyone knows
+            if (HasSmallOrder(welcomePlaintext.Slice(0, 32)))
                 return PushMsgResult.Error;
 
             m_cnServerKey = welcomePlaintext.Slice(0, 32).ToArray();
