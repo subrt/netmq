@@ -128,7 +128,10 @@ namespace NetMQ.Core.Mechanisms
                 return PushMsgResult.Error;
             }
 
-            // Save client's short-term public key (C')
+            // Save client's short-term public key (C'); one of small order would let a peer without the server's key
+            // decrypt and answer everything that follows
+            if (HasSmallOrder(hello.Slice(80, 32)))
+                return PushMsgResult.Error;
             hello.Slice(80, 32).CopyTo(m_cnClientKey);
 
             Span<byte> helloNonce = stackalloc byte[Curve25519XSalsa20Poly1305.NonceLength];
@@ -260,6 +263,8 @@ namespace NetMQ.Core.Mechanisms
             Span<byte> vouchPlaintext = stackalloc byte[64];
             Span<byte> vouchBox = new Span<byte>(initiatePlaintext, 48, 80);
             var clientKey = new Span<byte>(initiatePlaintext, 0, 32);
+            if (HasSmallOrder(clientKey))
+                return PushMsgResult.Error;
 
             VouchNoncePrefix.CopyTo(vouchNonce);
             new Span<byte>(initiatePlaintext, 32, 16).CopyTo(vouchNonce.Slice(8));

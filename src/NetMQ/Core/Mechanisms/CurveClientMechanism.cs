@@ -160,6 +160,10 @@ namespace NetMQ.Core.Mechanisms
             if (!isDecrypted)
                 return PushMsgResult.Error;
 
+            // The server's short-term key: one of small order would make the session box's key one everyone knows
+            if (HasSmallOrder(welcomePlaintext.Slice(0, 32)))
+                return PushMsgResult.Error;
+
             m_cnServerKey = welcomePlaintext.Slice(0, 32).ToArray();
             m_cnCookie = welcomePlaintext.Slice(32, 16 + 80).ToArray();
 

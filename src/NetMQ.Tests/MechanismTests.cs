@@ -139,6 +139,58 @@ namespace NetMQ.Tests
 
         private static bool IsZero(byte[] bytes) => System.Array.TrueForAll(bytes, b => b == 0);
 
+        [Fact]
+        public void SmallOrderPoints_AreTheKeysWhoseSharedSecretIsZero()
+        {
+            // Every listed point, with or without the top bit X25519 ignores, gives an all-zero shared secret with any
+            // secret key: the list is right. A genuine public key is never on it.
+            var scalar = new byte[32];
+            new System.Random(7).NextBytes(scalar);
+            var points = (byte[][])typeof(CurveMechanismBase)
+                .GetField("SmallOrderPoints", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+            Assert.Equal(7, points.Length);
+            foreach (var point in points)
+            {
+                var withTopBit = (byte[])point.Clone();
+                withTopBit[31] |= 0x80;
+                foreach (var key in new[] { point, withTopBit })
+                {
+                    Assert.True(CurveMechanismBase.HasSmallOrder(key));
+                    Assert.True(System.Array.TrueForAll(NaCl.Curve25519.ScalarMultiplication(scalar, key), b => b == 0));
+                }
+            }
+
+            for (int i = 0; i < 200; i++)
+            {
+                NaCl.Curve25519XSalsa20Poly1305.KeyPair(out _, out var publicKey);
+                Assert.False(CurveMechanismBase.HasSmallOrder(publicKey));
+            }
+        }
+
+        [Fact]
+        public void CurveServer_RefusesAHelloFromASmallOrderKey()
+        {
+            // A peer that does not know the server's public key sends C' = 0 and boxes its HELLO under the all-zero
+            // shared secret every key gives with it: without the check the server decrypted it, and every box after.
+            var serverKeys = new NetMQCertificate();
+            var serverOptions = new Options { CurvePublicKey = serverKeys.PublicKey, CurveSecretKey = serverKeys.SecretKey };
+            var strangerKeys = new NetMQCertificate();
+            var stranger = new CurveClientMechanism(null!, new Options
+            {
+                CurvePublicKey = strangerKeys.PublicKey,
+                CurveSecretKey = strangerKeys.SecretKey,
+                CurveServerKey = new byte[32],
+            });
+            SetPrivateField(stranger, "m_cnPublicKey", new byte[32]); // C' = 0
+            SetPrivateField(stranger, "m_serverKey", new byte[32]);   // its HELLO box: X25519(c', 0) = 0, as X25519(s, 0)
+
+            var hello = new Msg();
+            hello.InitEmpty();
+            Assert.Equal(PullMsgResult.Ok, stranger.NextHandshakeCommand(ref hello));
+            var server = new CurveServerMechanism(null!, serverOptions);
+            Assert.Equal(PushMsgResult.Error, server.ProcessHandshakeCommand(ref hello));
+        }
+
         private static void SetPrivateField(object instance, string fieldName, object value)
         {
             var field = instance.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
