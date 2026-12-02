@@ -27,8 +27,8 @@ namespace NetMQ.Sockets
 
         /// <summary>
         /// The address of the peer whose message this socket received last, as that message's connection shows it
-        /// ("address:port", e.g. "192.0.2.7:51234" or "[2001:db8::7]:51234"); null before the first message and for
-        /// a transport without addresses (inproc, ipc, pgm).
+        /// ("address:port", e.g. "192.0.2.7:51234" or "[2001:db8::7]:51234"); null before the first message and for an
+        /// inproc peer (NetMQ's ipc runs over loopback TCP: its peers show as 127.0.0.1:port).
         /// </summary>
         /// <remarks>
         /// It changes when the routing-id frame of the next message is received, and it is the connection that

@@ -174,9 +174,11 @@ namespace NetMQ.Tests
             Assert.NotEqual(first.Client.LocalEndPoint!.ToString(), router.LastPeerAddress);
             Assert.Equal("from the second", router.ReceiveFrameString());
 
-            // It is the message's connection, also when the socket was polled first (the message is then prefetched).
+            // It is the message's connection, also when the socket was polled first (the message is then prefetched):
+            // and until its routing id is received, it is still the previous message's.
             using var third = ConnectZmtp1Peer(port, "another", "from the third");
             Assert.True(SpinWait.SpinUntil(() => router.HasIn, TimeSpan.FromSeconds(5)));
+            Assert.Equal(second.Client.LocalEndPoint!.ToString(), router.LastPeerAddress);
             Assert.Equal("another", router.ReceiveFrameString());
             Assert.Equal(third.Client.LocalEndPoint!.ToString(), router.LastPeerAddress);
         }
@@ -197,13 +199,42 @@ namespace NetMQ.Tests
                 Assert.Equal("Hello", router.ReceiveFrameString());
             }
 
-            using (var router = new RouterSocket("inproc://last-peer-address"))
-            using (var dealer = new DealerSocket("inproc://last-peer-address"))
+            // An inproc peer has none: null even after a TCP peer's message (not merely "nothing received yet").
+            using (var router = new RouterSocket())
+            using (var tcpDealer = new DealerSocket())
+            using (var inprocDealer = new DealerSocket())
             {
-                dealer.SendFrame("Hello");
+                int port = router.BindRandomPort("tcp://127.0.0.1");
+                router.Bind("inproc://last-peer-address");
+                tcpDealer.Connect($"tcp://127.0.0.1:{port}");
+                tcpDealer.SendFrame("Hello");
+                router.ReceiveFrameBytes();
+                Assert.NotNull(router.LastPeerAddress);
+                router.ReceiveFrameString();
+
+                inprocDealer.Connect("inproc://last-peer-address");
+                inprocDealer.SendFrame("Hello");
                 router.ReceiveFrameBytes();
                 Assert.Null(router.LastPeerAddress);
+                router.ReceiveFrameString();
             }
+        }
+
+        [Fact]
+        public void LastPeerAddress_OfAConnectingRouter_IsItsConnections()
+        {
+            // A connecting socket's session makes its pipe before any connection (SocketBase.Connect): the address is
+            // set when a connection attaches to it, on each reconnect too.
+            using var router = new RouterSocket();
+            using var dealer = new DealerSocket();
+            dealer.Options.Identity = Encoding.ASCII.GetBytes("dealer");
+            int port = dealer.BindRandomPort("tcp://127.0.0.1");
+            router.Connect($"tcp://127.0.0.1:{port}");
+            dealer.SendFrame("first");
+            Assert.Equal("dealer", router.ReceiveFrameString());
+            Assert.Equal($"127.0.0.1:{port}", router.LastPeerAddress);
+            Assert.Equal("first", router.ReceiveFrameString());
+
         }
 
         // A ZMTP 1.0 peer: its routing id, then one message; a raw TCP client, so its own address is known.

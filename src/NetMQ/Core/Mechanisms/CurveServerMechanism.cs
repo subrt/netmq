@@ -30,8 +30,9 @@ namespace NetMQ.Core.Mechanisms
             m_cnClientKey = new byte[Curve25519XSalsa20Poly1305.KeyLength];
             m_cookieKey = new byte[Curve25519XSalsa20Poly1305.KeyLength];
 
-            // The short-term key pair is made once a HELLO has proved that the client knows the server's key
+            // The short-term key pair is made once a HELLO has decrypted under the server's long-term key
             // (ProduceWelcome): made here, every connection that only sends a CURVE greeting cost a key generation.
+            // (A HELLO decrypts without the server's key only from a client key of small order, which must be refused.)
             m_cnSecretKey = new byte[Curve25519XSalsa20Poly1305.KeyLength];
             m_cnPublicKey = new byte[Curve25519XSalsa20Poly1305.KeyLength];
         }
