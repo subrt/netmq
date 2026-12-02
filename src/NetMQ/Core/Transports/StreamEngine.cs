@@ -1116,6 +1116,11 @@ namespace NetMQ.Core.Transports
         {
             if (m_options.RecvIdentity) 
             {
+                // A ZMTP 1.0 or 2.0 peer's routing id is its first message, bounded only by MaxMsgSize: at most 255
+                // bytes, as a ZMTP 3 peer's (Mechanism.ParseMetadata). A ROUTER copies it with every message it receives.
+                if (msg.Size > 255)
+                    return PushMsgResult.Error;
+
                 msg.SetFlags(MsgFlags.Identity);
                 m_session!.PushMsg(ref msg);
             } 

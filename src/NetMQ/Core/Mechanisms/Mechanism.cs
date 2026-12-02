@@ -253,7 +253,13 @@ namespace NetMQ.Core.Mechanisms
                 source = source.Slice(valueLength);
 
                 if (name == ZmtpPropertyIdentity && Options.RecvIdentity)
+                {
+                    // At most 255 bytes, as Options.Identity allows a sender (and libzmq's routing ids).
+                    if (value.Length > 255)
+                        return false;
+
                     PeerIdentity = value;
+                }
                 else if (name == ZmtpPropertySocketType) 
                 {
                     if (!CheckSocketType(Encoding.ASCII.GetString(value)))
