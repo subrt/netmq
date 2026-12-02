@@ -131,8 +131,9 @@ namespace NetMQ.Core.Transports
             if (m_maxMessageSize >= 0 && payloadLength - 1 > m_maxMessageSize)
                 return DecodeResult.Error;
 
-            // Message size must fit within range of size_t data type.
-            if (payloadLength - 1 > int.MaxValue)
+            // Message size must fit in a .NET array (as in V2Decoder): a larger one threw OutOfMemoryException on the I/O
+            // thread, which ended the process.
+            if (payloadLength - 1 > 0x7FFFFFC7)
                 return DecodeResult.Error;
 
             int msgSize = (int)(payloadLength - 1);
