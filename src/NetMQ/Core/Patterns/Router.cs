@@ -102,6 +102,16 @@ namespace NetMQ.Core.Patterns
         /// </summary>
         private Pipe? m_currentIn;
 
+        // The address of the connection the prefetched message came from, and of the one whose routing id the user
+        // received last (see RouterSocket.LastPeerAddress).
+        private string? m_prefetchedPeerAddress;
+        private string? m_lastPeerAddress;
+
+        /// <summary>
+        /// The address of the connection that delivered the message whose routing id the user received last.
+        /// </summary>
+        internal string? LastPeerAddress => m_lastPeerAddress;
+
 
         private bool m_closingCurrentIn;
 
@@ -378,6 +388,7 @@ namespace NetMQ.Core.Patterns
                 {
                     msg.Move(ref m_prefetchedId);
                     m_identitySent = true;
+                    m_lastPeerAddress = m_prefetchedPeerAddress;
                 }
                 else
                 {
@@ -440,6 +451,7 @@ namespace NetMQ.Core.Patterns
 
                 m_prefetched = true;
                 m_currentIn = pipe;
+                m_lastPeerAddress = pipe.PeerAddress;
 
                 Assumes.NotNull(pipe.Identity);
 
@@ -504,6 +516,7 @@ namespace NetMQ.Core.Patterns
             m_prefetched = true;
             m_identitySent = false;
             m_currentIn = pipe;
+            m_prefetchedPeerAddress = pipe.PeerAddress;
 
             return true;
         }
