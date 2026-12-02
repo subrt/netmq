@@ -1293,6 +1293,10 @@ namespace NetMQ.Core.Transports
         
         void ProcessCommandMessage (ref Msg msg)
         {
+            // An empty command has no name length to read: reading it threw on the I/O thread and ended the process
+            if (msg.Size < 1)
+                return;
+
             byte commandNameSize = msg[0];
 
             // Malformed command
