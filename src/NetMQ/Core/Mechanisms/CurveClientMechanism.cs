@@ -88,10 +88,12 @@ namespace NetMQ.Core.Mechanisms
         {
             PushMsgResult result;
 
+            // Each command only in its turn: a READY before the WELCOME found no session box (null) and threw on the I/O
+            // thread, which ended the process — any server, no key needed, could send one.
             if (IsCommand("WELCOME", ref msg))
-                result = ProcessWelcome(ref msg);
+                result = m_state == State.ExpectWelcome ? ProcessWelcome(ref msg) : PushMsgResult.Error;
             else if (IsCommand("READY", ref msg))
-                result = ProcessReady(ref msg);
+                result = m_state == State.ExpectReady ? ProcessReady(ref msg) : PushMsgResult.Error;
             else if (IsCommand("ERROR", ref msg))
                 result = ProcessError(ref msg);
             else
