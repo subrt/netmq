@@ -344,6 +344,49 @@ namespace NetMQ.Tests
         private static byte[] PrivateBytes(object instance, string fieldName) =>
             (byte[])instance.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(instance)!;
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CurveClient_RefusesAReadyBeforeItsWelcome(bool helloSent)
+        {
+            // A server needs no key to send READY at once; the client had no session box yet and threw.
+            var serverKeys = new NetMQCertificate();
+            var clientKeys = new NetMQCertificate();
+            var client = new CurveClientMechanism(null!, new Options
+            {
+                CurvePublicKey = clientKeys.PublicKey,
+                CurveSecretKey = clientKeys.SecretKey,
+                CurveServerKey = serverKeys.PublicKey,
+            });
+            if (helloSent)
+            {
+                var hello = new Msg();
+                hello.InitEmpty();
+                Assert.Equal(PullMsgResult.Ok, client.NextHandshakeCommand(ref hello));
+            }
+
+            var ready = new Msg();
+            ready.InitPool(30);
+            ready.Put(5);
+            ready.Put(System.Text.Encoding.ASCII, "READY", 1);
+            ready.SetFlags(MsgFlags.Command);
+            Assert.Equal(PushMsgResult.Error, client.ProcessHandshakeCommand(ref ready));
+
+            // A WELCOME before the HELLO is out of turn too.
+            var early = new CurveClientMechanism(null!, new Options
+            {
+                CurvePublicKey = clientKeys.PublicKey,
+                CurveSecretKey = clientKeys.SecretKey,
+                CurveServerKey = serverKeys.PublicKey,
+            });
+            var welcome = new Msg();
+            welcome.InitPool(168);
+            welcome.Put(7);
+            welcome.Put(System.Text.Encoding.ASCII, "WELCOME", 1);
+            welcome.SetFlags(MsgFlags.Command);
+            Assert.Equal(PushMsgResult.Error, early.ProcessHandshakeCommand(ref welcome));
+        }
+
         private static void SetPrivateField(object instance, string fieldName, object value)
         {
             var field = instance.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
